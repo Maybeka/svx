@@ -2,14 +2,34 @@
 
 All notable changes to SVX are documented in this file.
 
-## Unreleased
+## 1.1.0 - 2026-11-14
+
+- Adds synchronous bidirectional `ref` and `const ref` across generated instance,
+  static and package function/task boundaries, preserving native aliases and
+  scoped Python-local storage through public SvTypes APIs.
+- Preserves ordinary Python behavior while enforcing explicit Ref lifetime,
+  readonly and carrier-escape contracts. Dynamic SV element Ref remains disabled
+  unless users explicitly promise stable paths.
+- Protects callback/native stacks during kill/disable and handles independent
+  SV processes, nested callbacks and non-LIFO completion without stale contexts.
+- Fixes cross-package class aliases and packed-range preservation, and updates
+  handle fixtures and import auditing for the public SvTypes checked loader.
+- Adds simulator information and lazy raw-string plusargs access.
+- Resolves the Python interpreter and embedding library together in native
+  builds, avoiding a library from a different installed Python minor version.
+- Excludes local-only generated example outputs from source distributions.
+- Records the qualified 40-scenario Ref contract in the API and Cookbook.
+- Requires SvTypes `>=1.5.0,<2.0.0` for its public checked-call and scoped-storage
+  APIs. Missing APIs fail with named errors and an installation action.
+
+### Earlier Changes Since 1.0.0
 
 - Adds the public `svx.callbacks` generation interface for synchronous,
   callback-only integrations with an existing SV framework. Consumers declare
   function/task callbacks; generated adapters own companion construction,
   private transport and function-context enforcement.
 
-- Requires SvTypes 1.4.2 for public codec, external-storage and field-policy fixes.
+- Requires SvTypes 1.5.0, including the prior codec, external-storage and field-policy fixes.
   Missing or noncallable normalization/identity APIs fail early instead of
   being misreported as invalid user annotations.
 - Checks the explicit `ExpectedType` in experimental `SVX_GET_OBJECT`, rather

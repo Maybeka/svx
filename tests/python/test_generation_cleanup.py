@@ -13,7 +13,7 @@ def test_export_keeps_constructor_defaults_and_separates_dispatch_and_factories(
     assert main(arguments, out=StringIO()) == 0
     raw = json.loads((output / 'inheritance.json').read_text())
     model = load_manifest(output / 'inheritance.json')
-    assert model.schema_version == '2.9.0'
+    assert model.schema_version == '2.12.0'
     parameters = model.classes[0].constructor.parameters
     assert [p.sv_default for p in parameters] == ['7', '"default-driver"']
     serialized = manifest_dict(model)

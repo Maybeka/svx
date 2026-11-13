@@ -89,7 +89,7 @@ def test_unit_class_discovery_needs_no_prototype_package(tmp_path):
     target, = manifest.classes
     assert target.symbol == '$unit::Driver' and target.canonical_id == 'sv://unit/0/Driver'
     assert target.source_scope == {'kind': 'compilation_unit', 'index': 0}
-    assert manifest.schema_version == '2.5.0'
+    assert manifest.schema_version == '2.12.0'
     data = manifest_dict(manifest)
     data['classes'][0]['constructor']['parameters'][0]['type']['sv'] = 'longint'
     with pytest.raises(SVXInheritanceError, match='does not match source type'):

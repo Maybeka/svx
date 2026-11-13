@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(svx VERSION 1.0.0 LANGUAGES CXX)
+project(svx VERSION 1.1.0 LANGUAGES CXX)
 
 include(GNUInstallDirs)
 
@@ -9,14 +9,14 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 option(SVX_ENABLE_SANITIZERS
   "Build the SVX native runtime with address and undefined-behavior sanitizers" OFF)
 
-find_package(Python3 REQUIRED COMPONENTS Interpreter Development.Module)
-find_package(Python3 COMPONENTS Development.Embed)
+find_package(Python3 REQUIRED COMPONENTS Interpreter Development.Module Development.Embed)
 
 add_library(svx SHARED
   svx_runtime/src/context.cpp
   svx_runtime/src/process.cpp
   svx_runtime/src/python_bindings.cpp
   svx_runtime/src/python_runtime.cpp
+  svx_runtime/src/ref_callbacks.cpp
   svx_runtime/src/signal.cpp
   svx_runtime/src/sv_dpi.cpp
   svx_runtime/src/svx.cpp

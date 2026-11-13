@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "svx/context.hpp"
+#include "svx/inheritance_call_frame.hpp"
 #include "svx/process.hpp"
 #include "svx/python_runtime.hpp"
 #include "svx/signal.hpp"
@@ -23,8 +24,6 @@ PyObject *g_signal_error = nullptr;
 PyObject *g_cancelled_error = nullptr;
 PyObject *g_waveform_error = nullptr;
 std::unordered_map<unsigned long long, PyObject *> g_inheritance_instances;
-thread_local std::unordered_map<std::uint64_t, std::vector<std::string>> g_inheritance_call_frames;
-thread_local std::unordered_map<std::uint64_t, std::vector<PyThreadState *>> g_inheritance_callback_states;
 std::uint64_t g_inheritance_callback_count = 0;
 std::uint64_t g_inheritance_callback_nanoseconds = 0;
 
@@ -1070,45 +1069,36 @@ static int inheritance_call_python(unsigned long long object_id,
 #endif
   PyGILState_STATE gstate = PyGILState_LOCKED;
   if (acquire_gil) gstate = PyGILState_Ensure();
-  const std::string frame = std::to_string(object_id) + ":" + (method_id ? method_id : "");
   int process_index = svx::ExecutionContext::current_process_index();
   const auto context_id = svx::dpi::inheritance_context_id(&process_index);
-  auto &frames = g_inheritance_call_frames[context_id];
-  auto repeated = std::find(frames.begin(), frames.end(), frame);
-  if (repeated != frames.end()) {
-    message = "SVX inheritance blocking cycle rejected: ";
-    for (auto it = repeated; it != frames.end(); ++it) {
-      if (it != repeated) message += " -> ";
-      message += *it;
-    }
-    message += " -> " + frame;
+  svx::InheritanceCallFrame call_frame(context_id, object_id, method_id);
+  if (!call_frame.active()) {
+    message = call_frame.error();
     if (error != nullptr) {
       *error = message.c_str();
     }
     if (acquire_gil) PyGILState_Release(gstate);
     return 0;
   }
-  frames.push_back(frame);
   // Independent SV processes share a host thread, but may suspend Python
   // callbacks in non-LIFO order. Give each callback its own evaluator state.
   PyThreadState *previous_state = PyThreadState_Get();
   PyThreadState *idle_state = svx::runtime_idle_thread_state();
   if (idle_state == nullptr) idle_state = previous_state;
-  auto &callback_states = g_inheritance_callback_states[context_id];
   PyObject *inherited_context = nullptr;
   // Nested calls inherit their causal caller, not whichever SV process ran
   // last. Synchronous constructor callbacks also need the caller's capture context.
-  if (!callback_states.empty() || function_context) {
-    PyThreadState_Swap(callback_states.empty() ? previous_state : callback_states.back());
+  auto *parent_state = static_cast<PyThreadState *>(call_frame.parent_evaluator());
+  if (parent_state != nullptr ||
+      (function_context && !call_frame.evaluator_belongs_elsewhere(previous_state))) {
+    PyThreadState_Swap(parent_state == nullptr ? previous_state : parent_state);
     inherited_context = PyContext_CopyCurrent();
     if (inherited_context == nullptr) PyErr_Clear();
     PyThreadState_Swap(previous_state);
     if (inherited_context == nullptr) {
       message = "SVX could not copy a Python callback context";
       if (error != nullptr) *error = message.c_str();
-      frames.pop_back();
-      if (frames.empty()) g_inheritance_call_frames.erase(context_id);
-      if (callback_states.empty()) g_inheritance_callback_states.erase(context_id);
+      call_frame.close();
       if (acquire_gil) PyGILState_Release(gstate);
       return 0;
     }
@@ -1124,15 +1114,13 @@ static int inheritance_call_python(unsigned long long object_id,
     PyErr_Clear();
     message = "SVX could not allocate a Python callback thread state";
     if (error != nullptr) *error = message.c_str();
-    frames.pop_back();
-    if (frames.empty()) g_inheritance_call_frames.erase(context_id);
-    if (callback_states.empty()) g_inheritance_callback_states.erase(context_id);
+    call_frame.close();
     Py_XDECREF(inherited_context);
     if (acquire_gil) PyGILState_Release(gstate);
     return 0;
   }
   PyThreadState_Swap(callback_state);
-  callback_states.push_back(callback_state);
+  call_frame.evaluator(callback_state);
   bool context_entered = false;
   const auto finish_callback = [&]() {
     if (context_entered) PyContext_Exit(inherited_context);
@@ -1143,10 +1131,7 @@ static int inheritance_call_python(unsigned long long object_id,
     // Python->SV wrappers restore their own saved caller state on return.
     PyThreadState_Swap(owns_callback_state ? idle_state : previous_state);
     if (owns_callback_state) PyThreadState_Delete(callback_state);
-    frames.pop_back();
-    if (frames.empty()) g_inheritance_call_frames.erase(context_id);
-    callback_states.pop_back();
-    if (callback_states.empty()) g_inheritance_callback_states.erase(context_id);
+    call_frame.close();
     if (acquire_gil) PyGILState_Release(gstate);
   };
   if (inherited_context != nullptr) {
@@ -1178,9 +1163,11 @@ static int inheritance_call_python(unsigned long long object_id,
     Py_XDECREF(callable);
     Py_XDECREF(module);
     if (result == nullptr) {
+      const bool callback_cancelled = svx_python_cancellation_pending() != 0;
       callback_disabled = svx::dpi::disabled_state();
-      if (callback_disabled && svx_python_cancellation_pending()) {
+      if (callback_cancelled && (callback_disabled || !function_context)) {
         PyErr_Clear();
+        message = "SVX_REF_CANCELLED";
       } else {
         const std::string traceback = svx::handle_python_exception(context.source());
         message = "Python inheritance callback failed for " + std::string(method_id) +
@@ -1235,18 +1222,24 @@ extern "C" int svx_inheritance_call_python(unsigned long long object_id,
   return inheritance_call_python(object_id, method_id, request, ok, response, error, false);
 }
 
+extern "C" unsigned int _svx__python_callback_depth(unsigned long long context_id) {
+  return static_cast<unsigned int>(svx::InheritanceCallFrame::callback_depth(context_id));
+}
+
+extern "C" void svx_ref_shutdown();
+
 extern "C" int svx_inheritance_shutdown() {
   if (!Py_IsInitialized()) {
     if (!g_inheritance_instances.empty()) {
       std::fprintf(stderr, "SVX inheritance shutdown: Python is unavailable with retained instances\n");
       return 1;
     }
-    g_inheritance_call_frames.clear();
-    g_inheritance_callback_states.clear();
+    svx::InheritanceCallFrame::clear_all();
     svx::signal::shutdown();
     return 0;
   }
   PyGILState_STATE gstate = PyGILState_Ensure();
+  svx_ref_shutdown();
   while (!g_inheritance_instances.empty()) {
     const auto object_id = g_inheritance_instances.begin()->first;
     std::string ignored;
@@ -1256,8 +1249,7 @@ extern "C" int svx_inheritance_shutdown() {
       PyErr_Clear();
     }
   }
-  g_inheritance_call_frames.clear();
-  g_inheritance_callback_states.clear();
+  svx::InheritanceCallFrame::clear_all();
   PyGILState_Release(gstate);
   svx::signal::shutdown();
   return 0;

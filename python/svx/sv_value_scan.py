@@ -264,7 +264,9 @@ class SourceValues:
         def parameter(argument):
             direction = {'In': 'input', 'Out': 'output', 'InOut': 'inout', 'Ref': 'ref'}[argument.direction.name]
             if direction == 'ref':
-                raise SVXInheritanceError(f'SV callable {symbol}.{argument.name} uses unsupported ref/const ref')
+                from pyslang.ast import VariableFlags
+                if argument.flags & VariableFlags.Const:
+                    direction = 'const ref'
             native = argument.type.canonicalType
             output_buffer = False
             while native is not None:

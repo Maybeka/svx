@@ -6,6 +6,7 @@
 from __future__ import annotations
 from svx import _native
 from svx.inheritance import bind_instance, encode_constructor, invoke_sv, register_constructor, register_contract
+from svx.inheritance import _checked_sv_call_gateway as _svx__checked_call_gateway
 
 from examples.python_owned_inheritance.base_monitor import BaseMonitor as _ForeignBaseMonitor
 
@@ -30,9 +31,12 @@ class BaseMonitor(_ForeignBaseMonitor):
 
     def __svx_dispatch_foreign__(self, method_name: str, *args):
         return getattr(_ForeignBaseMonitor, method_name)(self, *args)
+    __svx_foreign_python_class__ = _ForeignBaseMonitor
 
+    @_svx__checked_call_gateway('py://examples/python_owned_inheritance/base_monitor/BaseMonitor#sample')
     def sample(self):
         return invoke_sv(self._svx_remote_object_id, 'py://examples/python_owned_inheritance/base_monitor/BaseMonitor#sample', {})
 
+    @_svx__checked_call_gateway('py://examples/python_owned_inheritance/base_monitor/BaseMonitor#notify')
     def notify(self):
         return invoke_sv(self._svx_remote_object_id, 'py://examples/python_owned_inheritance/base_monitor/BaseMonitor#notify', {})

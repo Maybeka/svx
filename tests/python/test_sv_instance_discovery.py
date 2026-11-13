@@ -49,7 +49,7 @@ def test_instance_cli_discovers_real_type_lineage_and_uses_original_filelist(pro
     before = project[0].read_bytes()
     output = tmp_path / 'generated'
     data, messages = export(project, output, 'tb.a.Driver')
-    assert data['schema_version'] == '2.6.0'
+    assert data['schema_version'] == '2.12.0'
     source, = data['classes']
     assert source['symbol'] == 'Driver' and source['canonical_id'] == 'sv://instance/tb/a/class/Driver'
     assert source['source_scope'] == {'kind': 'instance', 'path': 'tb.a', 'container': 'module'}

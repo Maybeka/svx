@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <cstdint>
 #include <string>
 
 #include <Python.h>
@@ -18,6 +19,8 @@ public:
   static PyThreadState *current_thread_state();
   static int current_process_index();
   static void restore(PyThreadState *thread_state);
+  static void restore_parent(PyThreadState *thread_state, std::uint64_t identity);
+  static void retire(PyThreadState *thread_state);
 
   const char *source() const;
   PyThreadState *thread_state() const;

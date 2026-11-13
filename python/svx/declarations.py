@@ -15,10 +15,11 @@ import sys
 import weakref
 from types import ModuleType
 from typing import TYPE_CHECKING, Annotated, Any, Callable, Generic, Iterable, TypeAlias, TypeVar
+import svtypes
 
 from .errors import SVXInheritanceError
 from .export_timing import measured
-from ._svtypes_contract import require_type_spec_api
+from ._svtypes_contract import require_ref_api, require_type_spec_api
 from .sv_source_options import _source_parse_options
 from .sv_instance_scan import with_instance_discovery
 from .inheritance import (
@@ -35,7 +36,8 @@ from .inheritance import (
 )
 from .sv_scan import SVVirtualInterfaceFact, discover_sv_class_declarations, normalize_sv_handle_types, resolve_sv_field_handles, scan_sv_sources, scan_sv_virtual_interfaces, validate_sv_declarations
 
-import svtypes
+require_ref_api(svtypes)
+Ref = svtypes.Ref
 
 _source_bindings = ContextVar('svx_source_primitive_bindings', default=None)
 _source_conversions = ContextVar('svx_source_type_conversions', default=None)
@@ -166,8 +168,11 @@ else:
             return self._svx_copyout_value is not _UNSET
 
         @classmethod
-        def __class_getitem__(cls, type_declaration: Any) -> _ParameterMarker:
-            return _ParameterMarker(cls._direction, type_declaration)
+        def __class_getitem__(cls, type_declaration: Any):
+            import svtypes
+
+            marker = {'input': svtypes.Input, 'output': svtypes.Output, 'inout': svtypes.Inout}[cls._direction]
+            return marker[type_declaration]
 
 
     class Input(_ParameterDirection):
@@ -246,17 +251,21 @@ def _return_declaration(function: Callable[..., Any], annotations: dict[str, Any
 
 
 def _parameter_declarations_from_annotations(
-    function: Callable[..., Any], annotations: dict[str, Any]
+    function: Callable[..., Any], annotations: dict[str, Any], *, instance: bool = True
 ) -> list[dict[str, Any]] | None:
     """Build parameters from ``T``, ``Input[T]``, ``Output[T]``, and ``Inout[T]``."""
 
     parameters = list(inspect.signature(function).parameters.values())
-    if not parameters or parameters[0].name != "self":
-        return None
+    if instance:
+        if not parameters or parameters[0].name != "self":
+            return None
+        parameters = parameters[1:]
     declared: list[dict[str, Any]] = []
     saw_marker = False
-    for parameter in parameters[1:]:
+    for parameter in parameters:
         annotation = annotations.get(parameter.name, inspect.Signature.empty)
+        if isinstance(annotation, type(Ref[Any])):
+            annotation = _ParameterMarker(annotation.direction, annotation.annotation)
         if not isinstance(annotation, _ParameterMarker) and annotation is not inspect.Signature.empty:
             annotation = _ParameterMarker("input", annotation)
         if annotation is inspect.Signature.empty:
@@ -650,9 +659,7 @@ def inheritance_parameter(
 
     if not isinstance(name, str) or not name.isidentifier():
         raise ValueError("inheritance parameter name must be an identifier")
-    if direction in {"ref", "const ref"}:
-        raise ValueError("SVX inheritance does not support ref or const ref parameters; use input, output, or inout")
-    if direction not in {"input", "output", "inout"}:
+    if direction not in {"input", "output", "inout", "ref", "const ref"}:
         raise ValueError("inheritance parameter direction is invalid")
     declaration = {
         "name": name,
@@ -712,12 +719,20 @@ def inheritance_method(
     """
 
     def decorate(method: Callable[..., Any]):
+        if isinstance(method, classmethod):
+            raise SVXInheritanceError(f'inheritance method {method.__func__.__qualname__}: classmethod is unsupported; use an instance method or staticmethod')
+        descriptor = method
+        is_static = isinstance(method, staticmethod)
+        if is_static:
+            method = method.__func__
         if hasattr(method, "__svx_inheritance_method__"):
             raise SVXInheritanceError(
                 f"inheritance method {method.__qualname__} is already declared"
             )
         annotations = _resolved_annotations(method)
-        annotation_parameters = _parameter_declarations_from_annotations(method, annotations)
+        annotation_parameters = _parameter_declarations_from_annotations(method, annotations, instance=not is_static)
+        if parameters is not None and annotation_parameters is None:
+            annotation_parameters = _parameter_declarations_from_annotations(method, annotations, instance=False)
         annotation_timing, annotation_return_type = _return_declaration(method, annotations)
         if parameters is not None and annotation_parameters is not None:
             raise SVXInheritanceError(
@@ -756,12 +771,39 @@ def inheritance_method(
             if not isinstance(return_handle, dict):
                 raise TypeError("inheritance return handle metadata must be a dictionary")
             declaration["return_handle"] = dict(return_handle)
+        if parameters is not None and any(
+                isinstance(item, dict) and item.get('direction') in {'ref', 'const ref'}
+                for item in declaration['parameters']):
+            from .inheritance import _migrate_type_binding
+
+            runtime_annotations = dict(annotations)
+            for index, item in enumerate(declaration['parameters']):
+                where = f'inheritance method {method.__qualname__}.parameters[{index}]'
+                if not isinstance(item, dict):
+                    raise SVXInheritanceError(f'{where} must be a parameter declaration object')
+                name = item.get('name')
+                if not isinstance(name, str) or not name.isidentifier():
+                    raise SVXInheritanceError(f'{where}.name must be an identifier')
+                direction = item.get('direction', 'input')
+                if direction not in {'input', 'output', 'inout', 'ref', 'const ref'}:
+                    raise SVXInheritanceError(f'{where}.direction is invalid: {direction!r}')
+                spec = _migrate_type_binding(item.get('type'), f'{where}.type')
+                if not isinstance(spec, dict) or 'svtypes' not in spec:
+                    raise SVXInheritanceError(f'{where}.type requires a SvTypes type identity')
+                annotation = svtypes.type_spec_from_identity(spec['svtypes'], location=where)
+                marker = {'input': svtypes.Input, 'output': svtypes.Output, 'inout': svtypes.Inout,
+                          'ref': svtypes.Ref, 'const ref': svtypes.Ref}[direction]
+                runtime_annotations[name] = marker[annotation]
+            # The explicit declaration is already the user's parameter contract.
+            # Make it visible to the same checked caller used by annotated methods.
+            method.__annotations__ = runtime_annotations
         setattr(method, "__svx_inheritance_method__", declaration)
-        return method
+        setattr(method, '_svx__parameters_explicit', parameters is not None)
+        return descriptor
 
     if function is None:
         return decorate
-    if not callable(function):
+    if not callable(function) and not isinstance(function, classmethod):
         raise TypeError("inheritance_method() requires a callable")
     return decorate(function)
 
@@ -790,6 +832,8 @@ def _constructor_declarations_from_annotations(cls: type) -> list[dict[str, Any]
         annotation = annotations.get(parameter.name, inspect.Signature.empty)
         if annotation is inspect.Signature.empty:
             raise SVXInheritanceError(f"{where} must annotate every non-self parameter")
+        if isinstance(annotation, type(Ref[Any])):
+            annotation = _ParameterMarker(annotation.direction, annotation.annotation)
         if isinstance(annotation, _ParameterMarker):
             if annotation.direction != "input":
                 raise SVXInheritanceError(f"{where}.{parameter.name} must be input")
@@ -840,18 +884,30 @@ def inheritance_class(
             )
         methods: list[dict[str, Any]] = []
         for name, member in cls.__dict__.items():
+            if isinstance(member, classmethod) and hasattr(member.__func__, '__svx_inheritance_method__'):
+                raise SVXInheritanceError(f'inheritance method {cls.__name__}.{name}: classmethod is unsupported; use an instance method or staticmethod')
+            is_static = isinstance(member, staticmethod)
+            if is_static:
+                member = member.__func__
             metadata = getattr(member, "__svx_inheritance_method__", None)
             if metadata is None:
                 continue
+            if is_static:
+                inferred = _parameter_declarations_from_annotations(member, _resolved_annotations(member), instance=False)
+                if inferred is not None and not getattr(member, '_svx__parameters_explicit', False):
+                    metadata = {**metadata, 'parameters': inferred}
+                if metadata['pure_virtual']:
+                    raise SVXInheritanceError(f'Python static inheritance method {cls.__name__}.{name} cannot be pure virtual')
+                metadata = {**metadata, 'static': True, 'virtual': False}
             signature_parameters = list(inspect.signature(member).parameters.values())
             actual_names = [parameter.name for parameter in signature_parameters]
-            expected_names = ["self", *(
+            expected_names = [*(() if is_static else ('self',)), *(
                 parameter["name"] for parameter in metadata["parameters"]
             )]
             if actual_names != expected_names:
                 raise SVXInheritanceError(
                     f"Python inheritance method {cls.__name__}.{name} signature must be "
-                    f"(self, {', '.join(expected_names[1:])})"
+                    f"({', '.join(expected_names)})"
                 )
             methods.append(
                 {
@@ -1168,6 +1224,26 @@ def manifest_from_declarations(
 
     for declaration in classes:
         resolve_lineage(declaration)
+    from .ref_layout import declared_ref_layout
+
+    def enrich_python_ref_layouts(declaration):
+        for base in declaration.get('base_lineage', []):
+            enrich_python_ref_layouts(base)
+        if declaration.get('language') != 'python':
+            return
+        for method in declaration.get('methods', []):
+            for parameter in method.get('parameters', []):
+                if parameter.get('direction') not in {'ref', 'const ref'} or parameter.get('ref_layout') is not None:
+                    continue
+                where = f"{method['canonical_id']}.{parameter['name']}.ref_layout"
+                binding = _type_binding(parameter['type'], where, allow_void=False)
+                parameter['ref_layout'] = declared_ref_layout(
+                    _codec_from_spec(binding.runtime_spec()), where=where, native_type=binding.sv,
+                    handle_type=(parameter.get('handle') or {}).get('sv_type'))
+
+    for declaration in classes:
+        enrich_python_ref_layouts(declaration)
+
     def declares_fields(item: object) -> bool:
         if not isinstance(item, dict):
             return False
@@ -1187,7 +1263,15 @@ def manifest_from_declarations(
     return parse_manifest(
         {
             "schema_uri": SCHEMA_URI,
-            "schema_version": ('2.9.0' if any(parameter.get('sv_default') is not None
+            "schema_version": ('2.12.0' if any(field.get('ref_layout') is not None
+                                    for cls in classes for item in (*cls.get('base_lineage', []), cls)
+                                    for field in item.get('fields', [])) else
+                               '2.11.0' if any(parameter.get('ref_layout') is not None
+                                    for cls in classes for item in (*cls.get('base_lineage', []), cls)
+                                    for method in item.get('methods', []) for parameter in method.get('parameters', [])) else
+                               '2.10.0' if any(item.get('native_type') is not None
+                                    for cls in classes for item in (*cls.get('base_lineage', []), cls)) else
+                               '2.9.0' if any(parameter.get('sv_default') is not None
                                    for cls in classes for item in (*cls.get('base_lineage', []), cls)
                                    for parameter in (item.get('constructor') or {}).get('parameters', [])) else
                                '2.8.0' if auto_values and any(
@@ -1379,10 +1463,6 @@ def _source_semantic_type_declaration(actual: Any, *, where: str,
             dimensions = []
             element = source
             while element.kind.name == "PackedArrayType":
-                if element.range.right != 0 or element.range.left != element.range.width - 1:
-                    raise SVXInheritanceError(
-                        f"{where} packed range {element.range} requires explicit declaration metadata"
-                    )
                 dimensions.append(element.range.width)
                 element = element.elementType.canonicalType
             if str(element) not in {"bit", "logic", "bit signed", "logic signed"}:
@@ -1396,6 +1476,16 @@ def _source_semantic_type_declaration(actual: Any, *, where: str,
     result = _source_binding(selected_annotation, where=where, source_owned=value_exports is not None)
     if actual.canonicalType.kind.name in {"ScalarType", "PredefinedIntegerType", "FloatingType"}:
         result["sv"] = str(actual.canonicalType)
+    elif actual.canonicalType.kind.name == 'PackedArrayType':
+        # Packed values transfer by significance, independent of source index
+        # labels. Keep native bounds for SV declarations and use width/shape
+        # only for the SvTypes wire value; unpacked indexing is different.
+        element = actual.canonicalType
+        while element.kind.name == 'PackedArrayType':
+            if element.range.right != 0 or element.range.left != element.range.width - 1:
+                result['sv'] = str(actual.canonicalType)
+                break
+            element = element.elementType.canonicalType
     elif actual.kind.name == "TypeAlias" and actual.canonicalType.kind.name in {
         "QueueType", "DynamicArrayType", "FixedSizeUnpackedArrayType", "AssociativeArrayType",
         "EnumType", "PackedStructType", "UnpackedStructType",
@@ -1408,6 +1498,12 @@ def _source_semantic_type_declaration(actual: Any, *, where: str,
             symbol, scope = value_exports.source_symbol(actual)
             if scope is None or scope['kind'] == 'compilation_unit':
                 result['sv'] = value_exports.native_reference(actual)
+    elif actual.canonicalType.kind.name in {
+        'QueueType', 'DynamicArrayType', 'FixedSizeUnpackedArrayType', 'AssociativeArrayType',
+    }:
+        native = _source_packed_collection_spelling(actual, value_exports=value_exports)
+        if native is not None:
+            result['sv'] = native
     if (value_exports is not None and value_exports.current_instance is not None
             and (actual.kind.name == 'TypeAlias' or actual.canonicalType.kind.name in {'EnumType', 'PackedStructType', 'UnpackedStructType'})):
         symbol, scope = value_exports.source_symbol(actual)
@@ -1419,6 +1515,34 @@ def _source_semantic_type_declaration(actual: Any, *, where: str,
     if reusable:
         conversions[actual] = copy.deepcopy(result)
     return result
+
+
+def _source_packed_collection_spelling(actual, *, value_exports=None):
+    """Retain packed index labels beneath unpacked dimensions, not just width."""
+    dimensions = []
+    leaf = actual.canonicalType
+    while leaf.kind.name in {'QueueType', 'DynamicArrayType', 'FixedSizeUnpackedArrayType', 'AssociativeArrayType'}:
+        kind = leaf.kind.name
+        if kind == 'QueueType':
+            dimensions.append('[$]')
+        elif kind == 'DynamicArrayType':
+            dimensions.append('[]')
+        elif kind == 'FixedSizeUnpackedArrayType':
+            dimensions.append(f'[{leaf.range.width}]')
+        else:
+            key = leaf.indexType
+            if key.kind.name == 'TypeAlias':
+                key_name = value_exports.native_reference(key) if value_exports is not None else key.lexicalPath
+            else:
+                key_name = str(key.canonicalType)
+            dimensions.append(f'[{key_name}]')
+        leaf = leaf.elementType.canonicalType
+    packed = leaf
+    while packed.kind.name == 'PackedArrayType':
+        if packed.range.right != 0 or packed.range.left != packed.range.width - 1:
+            return str(leaf) + ' ' + ''.join(dimensions)
+        packed = packed.elementType.canonicalType
+    return None
 
 
 def _source_scalar_type_declaration(sv_type: str, *, where: str) -> dict[str, Any]:
@@ -1798,6 +1922,8 @@ def _class_declaration(cls: Any) -> dict[str, Any]:
     }
     if cls.source_scope is not None:
         declaration['source_scope'] = cls.source_scope
+    if cls.native_type is not None:
+        declaration['native_type'] = cls.native_type
 
     def handle_declaration(handle: Any) -> dict[str, Any]:
         result = {
@@ -1846,6 +1972,8 @@ def _class_declaration(cls: Any) -> dict[str, Any]:
             result["dpi_output_buffer"] = True
         if parameter.sv_default is not None:
             result['sv_default'] = parameter.sv_default
+        if parameter.ref_layout_json is not None:
+            result['ref_layout'] = json.loads(parameter.ref_layout_json)
         if parameter.handle is not None:
             result["handle"] = handle_declaration(parameter.handle)
         return result
@@ -1859,6 +1987,8 @@ def _class_declaration(cls: Any) -> dict[str, Any]:
                     "sv_packer": field.type_binding.sv_packer,
                 },
                 **({"handle": handle_declaration(field.handle)} if field.handle is not None else {}),
+                **({'ref_layout': json.loads(field.ref_layout_json)}
+                   if field.ref_layout_json is not None else {}),
             }
             for field in cls.fields
         ]

@@ -5,13 +5,31 @@ from __future__ import annotations
 from .errors import SVXError
 
 
-SVTYPES_MIN_VERSION = '1.4.2'
+SVTYPES_MIN_VERSION = '1.5.0'
 SVTYPES_TYPE_SPEC_APIS = (
     'is_materializable_type',
     'materialize_type_spec',
     'type_spec_identity',
     'type_spec_from_identity',
 )
+
+SVTYPES_REF_APIS = (
+    'Ref', 'Input', 'Output', 'Inout', 'BorrowPurpose',
+    'current_borrow_purpose', 'run_checked', 'checked_library_sources',
+    'observe_module_sources', 'slot_identity', 'relocated_slot',
+    'external_storage_location', 'read_value', 'write_value',
+)
+
+
+def require_ref_api(module) -> None:
+    missing = [name for name in SVTYPES_REF_APIS
+               if not callable(getattr(module, name, None))]
+    if missing:
+        raise SVXError(
+            'SVX requires SvTypes >= 1.5.0 with public checked-call and scoped-storage APIs; '
+            'missing: ' + ', '.join(missing) + '. '
+            'Install an updated SvTypes checkout (python -m pip install -e ../svtypes). '
+            'The dependency version number alone does not establish this capability.')
 
 
 def require_type_spec_api(module) -> None:

@@ -2,6 +2,7 @@
 #include "svx/signal_vpi.hpp"
 
 #include <cstdio>
+#include <cstring>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -293,6 +294,7 @@ void acknowledge_disabled_state() {
   }
 }
 
+
 void fork_svx(void *group, void *procs[SVX_MAX_FORK_NUM],
               e_svx_fork_join_type fork_type) {
   ScopedDpiScope scope;
@@ -393,7 +395,8 @@ bool svx_invoke_object(std::uint64_t object_id, const char *method_id,
   } else {
     disabled = resolve_symbol<func_t>("svx_invoke_object")(object_id, method_id, request, &ok, &result, &message);
   }
-  if (cancelled != nullptr) *cancelled = disabled != 0 || svIsDisabledState() != 0;
+  if (cancelled != nullptr) *cancelled = disabled != 0 || svIsDisabledState() != 0 ||
+      (message != nullptr && std::strncmp(message, "SVX1|cancelled|", 15) == 0);
   if (response != nullptr) {
     *response = result;
   }
@@ -417,7 +420,8 @@ bool svx_invoke_static(const char *class_id, const char *method_id,
   } else {
     disabled = resolve_symbol<func_t>("svx_invoke_static")(class_id, method_id, request, &ok, response, &message);
   }
-  if (cancelled != nullptr) *cancelled = disabled != 0 || svIsDisabledState() != 0;
+  if (cancelled != nullptr) *cancelled = disabled != 0 || svIsDisabledState() != 0 ||
+      (message != nullptr && std::strncmp(message, "SVX1|cancelled|", 15) == 0);
   if (error != nullptr) *error = message ? message : "";
   return ok != 0 && disabled == 0;
 }

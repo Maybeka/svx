@@ -44,6 +44,7 @@ int PythonProcess::exec() {
     ~Completion() { value = true; }
   } completion{m_completed};
   PyThreadState *prev = PyThreadState_Swap(m_thread_state);
+  const auto parent_identity = prev == nullptr ? 0 : PyThreadState_GetID(prev);
   ExecutionContext ctx("svx_process", m_sv_index);
   PyObject *result = PyObject_CallNoArgs(m_callable);
   if (result == nullptr) {
@@ -54,26 +55,31 @@ int PythonProcess::exec() {
         handle_python_exception(ctx.source());
       }
       m_cancelled = true;
-      PyThreadState_Swap(prev);
+      ExecutionContext::restore_parent(prev, parent_identity);
       return 1;
     }
     if (svx_python_cancellation_pending() != 0) {
       PyErr_Clear();
       m_cancelled = true;
-      PyThreadState_Swap(prev);
+      ExecutionContext::restore_parent(prev, parent_identity);
       return 0;
     }
     m_failed = true;
     handle_python_exception(ctx.source());
-    PyThreadState_Swap(prev);
+    ExecutionContext::restore_parent(prev, parent_identity);
     return 1;
   }
   Py_DECREF(result);
-  PyThreadState_Swap(prev);
+  ExecutionContext::restore_parent(prev, parent_identity);
   return 0;
 }
 
 void PythonProcess::set_sv_index(int index) { m_sv_index = index; }
+
+void PythonProcess::cancel_unstarted() {
+  m_cancelled = true;
+  m_completed = true;
+}
 
 int PythonProcess::sv_index() const { return m_sv_index; }
 
@@ -106,6 +112,11 @@ const char *ProcessGroup::status() const {
   bool all_finished = true;
 
   for (const PythonProcess *child : m_children) {
+    if (child->cancelled()) {
+      any_killed = true;
+      all_finished = false;
+      continue;
+    }
     int index = child->sv_index();
     if (index < 0) {
       any_running = true;
@@ -264,6 +275,10 @@ void svx_process__set_svobj_idx(void *proc, int index) {
     return;
   }
   static_cast<svx::PythonProcess *>(proc)->set_sv_index(index);
+}
+
+void _svx__process_cancel_unstarted(void *proc) {
+  if (proc != nullptr) static_cast<svx::PythonProcess *>(proc)->cancel_unstarted();
 }
 
 }

@@ -396,8 +396,10 @@ def test_source_discovery_resolves_named_nondefault_class_specialization(tmp_pat
         assert base["fields"][1]["type"]["sv"] == flags
         assert base["methods"][0]["return_type"] == base["fields"][0]["type"]
     emitted = emit_sv_mirrors(parse_manifest(data))
-    assert "extends named_generic_pkg::ByteBase " in emitted
-    assert "extends named_generic_pkg::ShortBase " in emitted
+    for name in ('ByteBase', 'ShortBase'):
+        base = bases[f'named_generic_pkg::{name}']
+        assert base['native_type'].startswith('named_generic_pkg::Base#(')
+        assert f"class {name} extends {base['native_type']} " in emitted
 
 
 @pytest.mark.parametrize("named_base", [False, True])
@@ -933,9 +935,9 @@ def test_python_decorator_requires_output_in_its_python_call_signature():
 
 
 @pytest.mark.parametrize("direction", ["ref", "const ref"])
-def test_python_declaration_rejects_ref_parameter(direction):
-    with pytest.raises(ValueError, match="does not support ref"):
-        inheritance_parameter("value", int_type(), direction=direction)
+def test_python_declaration_preserves_ref_parameter(direction):
+    declaration = inheritance_parameter("value", int_type(), direction=direction)
+    assert declaration['direction'] == direction
 
 
 def test_inheritance_declaration_discovers_direct_svtypes_fields(monkeypatch):

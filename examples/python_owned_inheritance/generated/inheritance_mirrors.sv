@@ -416,9 +416,28 @@ package svx_proxy_base_monitor;
       chandle response;
       string error;
       byte unsigned bytes[$];
+      longint unsigned _svx__ref_frame;
+      chandle _svx__ref_reply;
+      _svx__ref_task_state _svx__ref_state;
       request = svx_payload_from_byte_queue(bytes, "svx-inheritance", "", "application/x-svx-inheritance");
       // Cross the language boundary using this method's canonical ID.
-      svx_inheritance_call_python(this.__svx_remote_object_id, "py://examples/python_owned_inheritance/base_monitor/BaseMonitor#notify", request, ok, response, error);
+      _svx__ref_frame = svx_ref_begin(this.__svx_remote_object_id, "py://examples/python_owned_inheritance/base_monitor/BaseMonitor#notify", request, 0, ok, error);
+      svx_payload_destroy(request); request = null;
+      if (ok) begin
+        _svx__ref_service_context::_svx__watch_frame(_svx__ref_frame);
+        _svx__ref_state = new();
+        _svx__ref_state.frame = _svx__ref_frame;
+        _svx__ref_task_pump::run(_svx__ref_state);
+        ok = _svx__ref_state.ok; error = _svx__ref_state.error;
+        response = _svx__ref_state.response; _svx__ref_reply = _svx__ref_state.reply;
+      end
+      if (!ok) begin : _svx__ref_cleanup
+        bit cleanup_ok;
+        string cleanup_error;
+        svx_ref_close(_svx__ref_frame, cleanup_ok, cleanup_error);
+        if (_svx__ref_reply != null) svx_payload_destroy(_svx__ref_reply);
+      end
+      _svx__ref_service_context::_svx__unwatch_frame(_svx__ref_frame);
       svx_payload_destroy(request);
       if (!ok) begin
         $fatal(2, "SVX inheritance callback py://examples/python_owned_inheritance/base_monitor/BaseMonitor#notify failed: %s", error);

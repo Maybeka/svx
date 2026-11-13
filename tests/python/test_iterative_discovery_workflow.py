@@ -12,6 +12,34 @@ import pytest
 from svx.cli import _fresh_declaration_entries
 
 
+def test_checked_loader_and_source_audit_observe_the_same_original_bytes(tmp_path, monkeypatch):
+    import hashlib
+    import svtypes
+    from svtypes.checked_imports import checked_project
+
+    name = 'svx_checked_source_audit_probe'
+    source = tmp_path / (name + '.py')
+    raw = b'from svtypes import Int\r\nword = Int()\r\n'
+    source.write_bytes(raw)
+    monkeypatch.syspath_prepend(str(tmp_path))
+    try:
+        with checked_project(tmp_path), _fresh_declaration_entries(
+                [name], all_sources=True, cached_sources={}) as consumed:
+            module = importlib.import_module(name)
+            assert isinstance(module.word, svtypes.Int)
+            assert consumed[source.resolve()] == {hashlib.sha256(raw).hexdigest()}
+            assert importlib.import_module(name) is module
+    finally:
+        sys.modules.pop(name, None)
+
+    source.write_text('from svtypes import Int\nword = Int()\nalias = word\n', encoding='utf-8')
+    with checked_project(tmp_path), _fresh_declaration_entries(
+            [name], all_sources=True, cached_sources={}):
+        with pytest.raises(svtypes.CheckedAccessError, match='cannot be stored or aliased'):
+            importlib.import_module(name)
+    assert name not in sys.modules
+
+
 def test_import_audit_caches_framework_certification_not_module_state(monkeypatch):
     from types import ModuleType
     import svx.cli as cli

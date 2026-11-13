@@ -16,7 +16,7 @@
       "language": "python",
       "module": "svx_py.examples.foreign_handles.python_api",
       "path": "python/svx_py/examples/foreign_handles/python_api.py",
-      "sha256": "7ee186de1e8c7aac958cd986de66a174c39e816d6108e7e48c7024e38560935d"
+      "sha256": "8a83af73f40985d8c903c6cadc44d9562a2a81aa1b3ac22006b5cf2d63600df1"
     },
     {
       "language": "python",
@@ -82,7 +82,7 @@
       "language": "python",
       "module": "svx_vif.example_bus_if.master",
       "path": "python/svx_vif/example_bus_if/master.py",
-      "sha256": "8db64925e2ae5e46262bf81719a7a0198fb3249a7cade2cc90657038b2e27d3f"
+      "sha256": "992d2a73babe29b6c1cefce16b8b0eb6aca1a36ac5c6e232fe79ff2b807ba892"
     },
     {
       "language": "systemverilog",
@@ -215,11 +215,15 @@
     "svx_support": [
       {
         "path": "../../../sv/svx_accessors.svh",
-        "sha256": "121a688716817e1da77c91f9b2a2de89470f998d90bd9ca0ce5baca442242f02"
+        "sha256": "5b91b73dc6f4a50de86400cb36b4aa7c8e090abab000546a9b68d1566e566c43"
       },
       {
         "path": "../../../sv/svx_inheritance.sv",
-        "sha256": "72fa7501db25b7941406ed490d5ccb1d0d35c55245b726bf53de1ad87f86aa59"
+        "sha256": "18e3cb383f87963e997a46bb1d8c71441d1656ac8377f3f92039f8dbc7ebad72"
+      },
+      {
+        "path": "../../../sv/svx_ref_service.sv",
+        "sha256": "c71563557308cc461dbc5926d392dac56553ae4b4d2262be0d9d6d00595e281e"
       }
     ]
   },
@@ -232,7 +236,12 @@
     "py://examples/foreign_handles/HandlePortal#exercise_bus": [
       {
         "language": "python",
-        "line": 38,
+        "line": 40,
+        "path": "python/svx_py/examples/foreign_handles/python_api.py"
+      },
+      {
+        "language": "python",
+        "line": 42,
         "path": "python/svx_py/examples/foreign_handles/python_api.py"
       },
       {
@@ -249,7 +258,12 @@
     "py://examples/foreign_handles/HandlePortal#retain_packet": [
       {
         "language": "python",
-        "line": 35,
+        "line": 36,
+        "path": "python/svx_py/examples/foreign_handles/python_api.py"
+      },
+      {
+        "language": "python",
+        "line": 38,
         "path": "python/svx_py/examples/foreign_handles/python_api.py"
       },
       {

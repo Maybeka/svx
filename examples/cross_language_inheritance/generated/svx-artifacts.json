@@ -16,7 +16,7 @@
       "language": "python",
       "module": "svx_mirror.example_driver_pkg",
       "path": "python/svx_mirror/example_driver_pkg.py",
-      "sha256": "d518d2fb8c4dbf66a830d346e728cd52ba8e3f6ee8d482de546690068ea5c9d3"
+      "sha256": "f55f6fb2034018521d16537e82e4c9fc8233ce51f300719bdce2507d3c219cc7"
     },
     {
       "language": "python",
@@ -39,7 +39,7 @@
     {
       "language": "systemverilog",
       "path": "inheritance_mirrors.sv",
-      "sha256": "d7c32c2a628aa815eebef147894ee6e565aaf93c288d9092f8b067591069457d"
+      "sha256": "6e3c5d0430c2ab8c1ce78de188094705c501b78aa5475f2bbaccd05a06eb70a9"
     }
   ],
   "callables": [
@@ -90,11 +90,15 @@
     "svx_support": [
       {
         "path": "../../../sv/svx_accessors.svh",
-        "sha256": "121a688716817e1da77c91f9b2a2de89470f998d90bd9ca0ce5baca442242f02"
+        "sha256": "5b91b73dc6f4a50de86400cb36b4aa7c8e090abab000546a9b68d1566e566c43"
       },
       {
         "path": "../../../sv/svx_inheritance.sv",
-        "sha256": "72fa7501db25b7941406ed490d5ccb1d0d35c55245b726bf53de1ad87f86aa59"
+        "sha256": "18e3cb383f87963e997a46bb1d8c71441d1656ac8377f3f92039f8dbc7ebad72"
+      },
+      {
+        "path": "../../../sv/svx_ref_service.sv",
+        "sha256": "c71563557308cc461dbc5926d392dac56553ae4b4d2262be0d9d6d00595e281e"
       }
     ]
   },
@@ -111,18 +115,23 @@
         "path": "python/svx_mirror/example_driver_pkg.py"
       },
       {
+        "language": "python",
+        "line": 49,
+        "path": "python/svx_mirror/example_driver_pkg.py"
+      },
+      {
         "language": "systemverilog",
         "line": 50,
         "path": "inheritance_mirrors.sv"
       },
       {
         "language": "systemverilog",
-        "line": 70,
+        "line": 89,
         "path": "inheritance_mirrors.sv"
       },
       {
         "language": "systemverilog",
-        "line": 84,
+        "line": 103,
         "path": "inheritance_mirrors.sv"
       }
     ]

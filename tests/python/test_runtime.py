@@ -71,14 +71,14 @@ def test_missing_public_type_spec_api_rejects_before_runtime_or_user_type_error(
     else:
         monkeypatch.setattr(svtypes, name, None)
     monkeypatch.setattr(svtypes, 'CodecSession', lambda: pytest.fail('created incompatible session'))
-    with pytest.raises(SVXError, match='requires SvTypes >= 1.4.2') as error:
+    with pytest.raises(SVXError, match='requires SvTypes >= 1.5.0') as error:
         runtime._native_initialize(runtime.SVX_RUNTIME_ABI_VERSION)
     assert name in str(error.value)
     assert runtime.state() is runtime.RuntimeState.UNINITIALIZED
     assert runtime._codec_session is None
-    with pytest.raises(SVXError, match='requires SvTypes >= 1.4.2'):
+    with pytest.raises(SVXError, match='requires SvTypes >= 1.5.0'):
         _svtypes_binding(svtypes.Int, where='method parameter')
-    with pytest.raises(SVXInheritanceError, match='requires SvTypes >= 1.4.2'):
+    with pytest.raises(SVXInheritanceError, match='requires SvTypes >= 1.5.0'):
         _codec_from_spec({'svtypes': {}})
 
 

@@ -1,7 +1,35 @@
 def _native():
     import _svx_native
+    from ._ref_continuation import native_frame_active
+
+    if native_frame_active():
+        return _RefNativeProxy(_svx_native)
 
     return _svx_native
+
+
+class _RefNativeProxy:
+    def __init__(self, module):
+        self._module = module
+
+    def __getattr__(self, name):
+        function = getattr(self._module, name)
+        if not callable(function):
+            return function
+        from ._ref_continuation import native_call
+
+        def invoke(*args, **kwargs):
+            blocking = name in {
+                'delay', 'fork_join', 'fork_join_any', 'fork_join_none',
+                'group_await', 'group_kill', 'channel_put_payload',
+                'channel_get_payload', 'channel_peek_payload',
+                'waveform_begin', 'waveform_command',
+            }
+            if name in {'inheritance_call_sv', 'inheritance_call_sv_static'}:
+                blocking = not (args[3] if len(args) > 3 else kwargs.get('function', False))
+            return native_call(function, *args, _svx_blocking=blocking, **kwargs)
+
+        return invoke
 
 
 def display(message: str) -> None:

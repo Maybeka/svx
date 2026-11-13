@@ -5,14 +5,15 @@ from tests.integration.pure_virtual_schema import manifest_data
 
 
 @pytest.mark.parametrize('index', [0, 1])
-def test_pure_virtual_base_gateway_rejects_without_invoking_a_missing_body(index):
+@pytest.mark.parametrize('receiver', ['super.', 'Base::', 'origin_pkg::Base::'])
+def test_pure_virtual_base_gateway_rejects_without_invoking_a_missing_body(index, receiver):
     method = parse_manifest(manifest_data()).classes[0].methods[index]
-    text = '\n'.join(_emit_sv_dispatch_case(method, 'super.'))
+    text = '\n'.join(_emit_sv_dispatch_case(method, receiver))
     assert method.canonical_id in text
     assert 'SVX1|pure_virtual_base|%0d|%s|' in text
     assert 'this.__svx_remote_object_id, method_id' in text
     assert 'ok = 0;' in text and 'response = null;' in text
-    assert 'super.' not in text
+    assert receiver not in text
     assert '.unpack(' not in text and '.pack(' not in text
 
 

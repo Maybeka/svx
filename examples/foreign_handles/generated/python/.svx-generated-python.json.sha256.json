@@ -3,7 +3,7 @@
   "files": {
     "svx_bootstrap.py": "f0e9e9220de96f4608e2131e05c56b86a420b3d6e671a35eeb230ae4cd68c636",
     "svx_py/__init__.py": "da7bb0ec5f4ae3727016793adb84f21d7fa314b114626ae8c0201a438e438f9c",
-    "svx_py/examples/foreign_handles/python_api.py": "7ee186de1e8c7aac958cd986de66a174c39e816d6108e7e48c7024e38560935d",
+    "svx_py/examples/foreign_handles/python_api.py": "8a83af73f40985d8c903c6cadc44d9562a2a81aa1b3ac22006b5cf2d63600df1",
     "svx_support/__init__.py": "d9b2c28f557e437be804a2728647bed0a76699481506a758f933b479b7c1862b",
     "svx_support/svx_py/__init__.py": "d9b2c28f557e437be804a2728647bed0a76699481506a758f933b479b7c1862b",
     "svx_support/svx_py/examples/__init__.py": "d9b2c28f557e437be804a2728647bed0a76699481506a758f933b479b7c1862b",
@@ -14,6 +14,6 @@
     "svx_support/svx_vif/example_bus_if/master.py": "1cfcb13d74cccdc3ab38fb693e39660490b2e3a307b9be1a93c489cc36d0fc7b",
     "svx_vif/__init__.py": "dfd40ff31e9dcfe779f001dc38535e16884bdacc36eac390ab76e32cb1653823",
     "svx_vif/example_bus_if/__init__.py": "dfd40ff31e9dcfe779f001dc38535e16884bdacc36eac390ab76e32cb1653823",
-    "svx_vif/example_bus_if/master.py": "8db64925e2ae5e46262bf81719a7a0198fb3249a7cade2cc90657038b2e27d3f"
+    "svx_vif/example_bus_if/master.py": "992d2a73babe29b6c1cefce16b8b0eb6aca1a36ac5c6e232fe79ff2b807ba892"
   }
 }

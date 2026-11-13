@@ -225,13 +225,18 @@ def test_ambiguous_short_function_requires_package(tmp_path):
 
 
 @pytest.mark.parametrize('direction', ['ref', 'const ref'])
-def test_ref_is_rejected_before_publication(tmp_path, direction):
+def test_ref_callable_uses_existing_typed_static_core(tmp_path, direction):
     path = tmp_path / 'ref.sv'
-    path.write_text(f'package p;function void f({direction} int value);endfunction endpackage', encoding='utf-8')
+    path.write_text(f'package p;function automatic void f({direction} int value);endfunction endpackage', encoding='utf-8')
     output = tmp_path / 'generated'
-    with pytest.raises(SVXInheritanceError, match='unsupported ref'):
-        main(['export', '--audit', '--callable', 'f', '--sv-source', str(path), '--out', str(output)], out=io.StringIO())
-    assert not output.exists()
+    assert main(['export', '--audit', '--callable', 'f', '--sv-source', str(path),
+                 '--out', str(output)], out=io.StringIO()) == 0
+    manifest = manifest_from_declarations(sv_source_files=[path], sv_callable_targets=['f'])
+    assert manifest.callables[0].method.parameters[0].direction == direction
+    text = emit_sv_mirrors(manifest)
+    assert 'p::f(_svx__argument_0)' in text
+    assert 'unsupported ref' not in text
+    assert '_svx__ref_slot_store::decode_request' in text
 
 
 def test_callable_vif_dependencies_enrich_without_class_target(tmp_path):

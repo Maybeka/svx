@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "svx"
-version = "1.0.0"
+version = "1.1.0"
 description = "Simulator-hosted Python verification services for SystemVerilog"
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.11"
 dependencies = [
-  "svtypes>=1.4.2,<2.0.0",
+  "svtypes>=1.5.0,<2.0.0",
   "greenlet>=3.1,<4.0",
 ]
 classifiers = [
@@ -58,6 +58,8 @@ packages = ["svx"]
   "sv/svx_init.sv",
   "sv/svx_pkg.sv",
   "sv/svx_process.sv",
+  "sv/svx_ref_service.sv",
+  "sv/svx_ref_slots.sv",
   "sv/svx_signal.sv",
   "sv/svx_timing.sv",
   "sv/svx_waveform.sv",
@@ -65,6 +67,7 @@ packages = ["svx"]
 "share/svx/svx_runtime/include/svx" = [
   "svx_runtime/include/svx/common.hpp",
   "svx_runtime/include/svx/context.hpp",
+  "svx_runtime/include/svx/inheritance_call_frame.hpp",
   "svx_runtime/include/svx/process.hpp",
   "svx_runtime/include/svx/python_runtime.hpp",
   "svx_runtime/include/svx/signal.hpp",
@@ -77,6 +80,7 @@ packages = ["svx"]
   "svx_runtime/src/process.cpp",
   "svx_runtime/src/python_bindings.cpp",
   "svx_runtime/src/python_runtime.cpp",
+  "svx_runtime/src/ref_callbacks.cpp",
   "svx_runtime/src/signal.cpp",
   "svx_runtime/src/signal_dpi.cpp",
   "svx_runtime/src/signal_vpi_stub.cpp",

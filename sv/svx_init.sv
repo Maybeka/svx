@@ -2,7 +2,7 @@
 `define SVX_INIT__SV
 
 localparam int unsigned SVX_SV_RUNTIME_ABI_VERSION = 3;
-localparam string SVX_SV_PRODUCT_VERSION = "1.0.0";
+localparam string SVX_SV_PRODUCT_VERSION = "1.1.0";
 
 import "DPI-C" context task svx_runtime_init(
   int unsigned sv_runtime_abi_version,
@@ -15,6 +15,8 @@ import "DPI-C" context task svx_runtime_init_with_signal_declarations(
 );
 import "DPI-C" context task svx_runtime_load(string module_name);
 import "DPI-C" context task svx_runtime_start(string export_name);
+import "DPI-C" context function bit _svx__runtime_start_ready(string export_name);
+import "DPI-C" context function void _svx__runtime_start_error(string export_name, string error);
 import "DPI-C" context task svx_runtime_shutdown();
 import "DPI-C" context function int unsigned svx_runtime_abi_version();
 import "DPI-C" context function string svx_runtime_state_name();
@@ -36,7 +38,11 @@ task automatic svx_load(string module_name);
 endtask
 
 task automatic svx_start(string export_name);
-  svx_runtime_start(export_name);
+  bit ok;
+  string error;
+  if (!_svx__runtime_start_ready(export_name)) return;
+  _svx__run_export(export_name, ok, error);
+  if (!ok) _svx__runtime_start_error(export_name, error);
 endtask
 
 task automatic svx_run_test(string module_name, string function_name);

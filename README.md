@@ -1,14 +1,19 @@
 # SVX
 
-SVX 1.0.0 is a simulator-hosted Python verification runtime for
+SVX is a simulator-hosted Python verification runtime for
 SystemVerilog. It lets SystemVerilog testbenches run explicit Python tests and
 services while preserving the simulator as the owner of time, event scheduling,
 and simulator-visible concurrency.
 
+The current version is **1.1.0**. It requires SvTypes **1.5.0 or newer** for
+public checked-call and scoped-storage APIs. During source development, install
+the updated sibling with `python -m pip install -e ../svtypes` before installing
+SVX. Missing dependency APIs are reported by name with an installation action.
+
 ## Supported Contract
 
 - Python: 3.11 or newer.
-- SvTypes: `>=1.4.2,<2.0.0`.
+- SvTypes: `>=1.5.0,<2.0.0`.
 - Simulator: a SystemVerilog simulator with the DPI and VPI C interfaces used
   by SVX, including resumable calls through exported DPI tasks.
 - Runtime model: SystemVerilog owns clocks, resets, drivers, monitors, UVM
@@ -31,6 +36,8 @@ sibling repository at `../svtypes` as the editable dependency.
 - Binary SvTypes payload channels and generated typed SV helpers.
 - Manifest-driven cross-language class inheritance with generated mirrors and
   proxies, SvTypes arguments/results, and callback-cycle detection.
+- Synchronous bidirectional `ref` / `const ref`, typed parameter directions,
+  native-slot aliasing, and cancellation cleanup through public SvTypes storage.
 - Small-scale, predeclared hierarchical signal read, write, force, and release
   through a direct VPI C service invoked from an SV DPI context.
 
@@ -46,8 +53,10 @@ drivers, monitors, or bulk signal databases.
 
 Use [Running Examples](examples/RUNNING_EXAMPLES.md) for the source-checkout
 environment, editable SvTypes dependency, native build and simulator loading.
-Use the [release installation guide](docs/RELEASE_1.0.0.md#installation-model)
-for an installed package. Keep the same Python ABI throughout.
+The [installation model](docs/RELEASE_1.0.0.md#installation-model) also describes
+the installed-package native layout; its version-pinned commands are historical.
+For the current source use SVX 1.1.0 and SvTypes >=1.5.0. Keep the same Python ABI
+throughout, and rebuild both the SV runtime and `libsvx` when upgrading SVX.
 
 Run the source tests after preparing that environment:
 

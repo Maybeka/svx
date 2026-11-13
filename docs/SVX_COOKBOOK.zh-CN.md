@@ -1008,8 +1008,30 @@ symbol 解析声明类，避免镜像与源类相互导入；同名派生方法�
   方法，以及独立 Python 源 Proxy 和 SV-root 交替投影的静态 function/task。
   完整 Python-root 交替链使用前述源码集成生成流程，不能用单一 factory 示例
   代替完整 lineage 声明与源码输入。
-- `input`、`output`、`inout` 和返回值使用 SvTypes response；`ref` 与
-  `const ref` 跨继承边界不支持。
+- 参数和返回值由 SVX 使用 SvTypes 编码，用户不处理 request/response，Python
+  方法保持原有参数次序。`ref` 与 `const ref` 使用同步的实时槽访问；双向调用、
+  别名、嵌套转发、方向组合和取消清理已通过约定的 40 类场景验证，默认生成及
+  `--use-type-reference` 均通过。这不表示任意类型、并发或继承形状的组合都已穷尽。
+  从 SV 映射容器取得动态元素 Ref 默认关闭；仅在能保证所有 SV/Python 代码在引用
+  期间保持元素路径稳定时，于 Python 初始化中显式调用
+  `svx.enable_dynamic_element_refs(assume_stable=True)`。这不是自动变动检测，普通成员、
+  定长数组元素和整体容器 Ref 不受此开关影响。具体限制以
+  [动态元素 Ref 约定](SVX_API_REFERENCE.md#dynamic-element-ref-permission) 为准。
+  原 SV 引用可与 Python 新声明的本地 SvTypes 变量混合传入同一个方法，本地变量
+  由 SVX 自动临时绑定；用户不用拆开调用或手动打包。重复传入同一本地变量仍是
+  同一槽，原 SV 引用不会被复制。见
+  [混合引用示例](../tests/integration/ref_mixed_roots_entry.py) 及其
+  [SV 验证端](../tests/integration/ref_mixed_roots_tb.sv)，包含函数、耗时任务和取消清理。
+  对原生 SV 实例方法、静态方法和 package 函数/task，还可以混合传入其他 SV 对象的固定字段、定长元素、
+  struct 子成员或整个容器；SVX 直接绑定原字段，不通过 getter/setter 复制值。
+  见 [跨对象字段示例](../tests/integration/ref_foreign_fields_entry.py) 及其
+  [SV 验证端](../tests/integration/ref_foreign_fields_tb.sv)。三类目标使用同一套类型化
+  引用核心；静态调用不会例化用户源类，也不需要用户准备额外的转发接口。
+  原始 Ref 也可经过生成的 `svx_py` 实例或静态方法，再回调 Python；同类不同实例
+  使用各自的对象身份，不会被误认为递归。见
+  [代理往返示例](../tests/integration/ref_static_entry.py) 和
+  [工厂注册与取消验证](../tests/integration/ref_static_tb.sv)：实例代理、静态代理与 SV
+  方法复用同一套引用入口，保持原槽实时可见，Output/Inout 仍按每层调用正常返回时回写。
 - 不支持把任意已经存在的 SV handle 接管为镜像。每个跨语言对象都必须由生成的
   构造器或 factory 创建，才能保证 object ID、生命周期和字段驻留一致。
 - 若把 Python 声明的 SvTypes 字段投影给后续 SV 派生类，需要

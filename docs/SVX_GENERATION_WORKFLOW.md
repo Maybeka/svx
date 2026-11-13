@@ -928,6 +928,61 @@ variable lifetime. The private svpkg://<package>#<name> route uses the existing
 static registry/record transport. No synthetic class enters root.classes or
 the public Python API.
 
+Ordinary package callable `ref` and `const ref` parameters use the existing
+typed static gateway and scoped Ref-slot preparation, not a separate invocation
+protocol. Discovery retains the const direction rather than rejecting all Ref
+callables. Python-local actuals preserve aliases and normal value directions;
+whole-container Ref remains available without dynamic-element permission.
+Native SV signatures must themselves be legal, including their variable lifetime.
+Python `@staticmethod` declarations can be marked by `@inheritance_method` in
+either order. Discovery unwraps only the descriptor for inspection and retains
+the callable, annotations and original parameters. Static callbacks reuse the
+original-root source graph, but never acquire implicit `this.field` candidates.
+Their original-root function/task helpers are static and dispatch compatible
+native instance targets through the same typed receiver core. Compatible static
+methods and package function/task targets are also included in the source graph:
+their retained-formal helper invokes the declared native scope directly, without
+an instance cast or copying the Ref value. Instance virtual callbacks use the
+same graph and dispatch path. Target task writes remain observable while the
+call is in progress. Function sources do not acquire task targets, and const
+sources cannot be selected for writable Ref formals. Local-slot calls remain
+the existing preparation path. Mixed original/local Ref calls reuse that same
+scoped local storage: generated stages select original native lvalues directly,
+or look up a typed local slot by its full-width identity. A target is eligible
+when at least one of its Ref formals can select a source root/member; its other
+actuals may be local variables of different types. Const permission and timing
+are still checked for each actual selection. Local identities are framed with
+the existing SvTypes queue codec only when needed; an all-original call does
+not allocate temporary Ref slots. No original reference is silently copied.
+Normal return and cancellation both retire local bindings and restore their
+Python storage. Independently captured moving-element combinations remain a
+separate boundary, not an implicit consequence of this mixed-root support.
+
+For instance, static and package targets, foreign fixed fields and whole-container fields
+can also join an original-root call. The root stages retain native arguments;
+foreign field entries are delegated to the existing typed field provider, which
+replaces only the selected field actuals and reaches the same native receiver
+core. The established native-call decoder and field-selector encoding are reused.
+Field preparation registers the provider even when no local variables need
+temporary slots. Original roots and external fields are never relocated into
+copy-in/copy-out temporaries. Static/package dispatchers implement the same typed
+receiver interfaces as instance gateways and delegate to one retained-actual
+core. A common dispatcher emitter serves standalone and lineage projections,
+so either registration path has the same capabilities. Receiver-free Ref calls
+resolve their registered static owner rather than allocating a source instance.
+
+Python-source proxies expose the same typed Ref interfaces. Their retained-actual
+core calls `this.method(...)` to reach the Python callback; it does not call a
+fabricated native base implementation. Both standalone proxies and natural
+lineage projections emit this entry, and ordinary local-slot preparation delegates
+to the same core. Their existing constructors and implementation factories are
+unchanged. A qualified route identifies the Python method even when forwarding
+between two instances of the same class; receiver identity selects the target.
+Explicit native ancestor calls retain their original qualified-base behavior.
+The [proxy Ref fixture](../tests/integration/ref_static_entry.py) covers nested
+instance/static views, function/task calls, value-direction boundaries and
+cancellation without moving or copying the original SV Ref actuals.
+
 Package-owned nested classes are selected by their complete source name, for
 example --class 'drivers_pkg::Outer::Inner'. Discovery walks class scopes,
 resolves imported and lexically scoped bases through the semantic frontend, and
@@ -981,6 +1036,364 @@ The same selectors are available on inheritance-manifest when discovery and
 generation must be separate build steps. Package selection does not imply that
 every possible SV type or other symbol is supported; unsupported selected types
 report a reason before publishing the discovered manifest.
+
+Class typedefs retain the original class's base-resolution scope. For example,
+an alias of `library_pkg::Registry#(...)` in `consumer_pkg` still inherits
+`library_pkg::Base` when Registry declared `extends Base`; an unrelated
+`consumer_pkg::Base` does not change that lineage. Import chains and class-owned
+typedef aliases follow the same rule.
+
+For a typedef of a closed generic class, discovery also records `native_type`
+(manifest schema 2.10). The bridge uses this exact underlying specialization in
+its `extends` declaration rather than extending the typedef; this avoids tool
+failures in qualified base-method and constructor calls. The exported class name,
+Python import path, public SV alias and canonical object ID remain unchanged.
+The metadata survives a separate `inheritance-manifest` / `inheritance-gen`
+workflow. Source validation checks that it matches the original class type;
+it is not a second inheritance edge or another generation target.
+
+For source-discovered `ref` / `const ref` parameters, schema 2.11 also retains
+`ref_layout`: native SV types for each unpacked-container element, associative
+key and struct member. A class or virtual-interface handle is a leaf, not an
+instruction to traverse the referenced object's members. This generation-only
+metadata preserves exact lvalue types even behind source typedefs; it does not
+change the SvTypes value encoding or add export targets. Python-declared
+methods derive the same layout from their standard SvTypes declarations after
+native handle types have been resolved. Container dimensions use the public
+SV variable declaration, not the normalized type-expression ordering. Decorator
+metadata is not mutated by discovery. The layout survives separate
+manifest discovery and code generation. For task methods whose Ref parameters
+all retain this layout, fresh generation emits the matching typed borrowing
+services and registers their method capability automatically. No hand-written
+holder is required. This generated capability is not user permission: obtaining
+SV-backed dynamic-element Ref is disabled by default. Python setup must call
+`svx.enable_dynamic_element_refs(assume_stable=True)` and all SV/Python processes
+must preserve referenced element paths until every forwarded Ref returns. SVX
+cannot reliably detect arbitrary SV structural mutations. See the
+[permission contract](SVX_API_REFERENCE.md#dynamic-element-ref-permission).
+Older artifacts without that capability
+retain their fixed-slot path; regenerating both sides keeps the contract and SV
+services paired. Moving-root function callbacks use an automatically paired
+`ref_function_borrows` contract flag and synchronous function pump. Existing
+scalar/fixed-only function callbacks keep their direct loop when the selected
+project has no moving projected fields. With such fields, functions with complete
+native Ref layouts receive the synchronous field-provider route, but still do
+not generate moving holders for their fixed roots or packed members. The shared native-layout collector supplies exact
+declarations, accessors and selection to both task and function routes.
+
+Historical integration fixtures also delete/rebuild containers during an active
+element Ref to stress implementation cleanup and identity. They explicitly opt
+in for internal testing, but deliberately exceed the public stability promise;
+their success is not a supported-user guarantee for structural mutation.
+
+Fresh concrete SV instance-method bridges also pair an optional
+`ref_root_calls` call-contract capability with typed original-root binders.
+When Python calls the same receiver's native base implementation using
+that callback's original Ref formals, the owning SV activation passes those
+formals directly into the native operation. Typed stages select one argument
+at a time, preserving reordering and aliases without emitting every permutation.
+Optional `ref_native_fields` metadata lists the source callback class's visible
+projected field IDs in the same order as the generated typed candidates. A
+whole-field actual on the matching receiver selects a native `this.field`
+lvalue; incompatible native types/handle declarations have no candidate branch.
+No field read, migration or copyout is used to obtain that actual. Optional
+`ref_native_methods` metadata advertises compatible concrete instance Ref methods from
+the exported SV class declarations, including unrelated classes. Their binders
+retain the source callback's real Ref formals. Only
+type/handle-compatible candidates are emitted; const roots cannot become
+writable Ref formals, and function callbacks cannot route into tasks.
+Source-frame field identities select both inherited and derived-only whole
+fields, including when the target method belongs to a native ancestor.
+Lineage normalization updates every canonical class description consistently;
+it does not promote ancestor descriptions to additional generation targets.
+Natural method lookup keeps the original inheritance order. Explicit ancestor
+IDs also have distinct binders, including same-named shadowed methods; each
+uses a local base typedef and `Base::method` to select the original native
+implementation. Hidden base fields are not redirected through unqualified
+`this.field`. An explicit ancestor call is distinct from natural virtual lookup.
+The route still requires the owning callback, but the target may be another
+registered inheritance object. Optional `ref_receiver_calls` pairs the selector
+request with a SvTypes 64-bit receiver identity. Each concrete Ref method has a
+private typed interface entry. Its implementation selects the original SV base
+method on that receiver, decodes the ordinary request and encodes the response.
+Both temporary-slot calls and original-root calls delegate to this same core;
+the source binder does not duplicate the target's business logic. Interface
+templates live with the generated transport support and require no source-class
+types until specialization in the receiver bridge. Field selectors remain bound
+to the source callback's object, not the target object. Missing/incompatible
+entries report the target method ID and receiver identity.
+For inherited Ref callbacks, the generated callback route additionally identifies
+its SV bridge boundary. A private contract under that route supplies the bridge's
+visible fields, fixed subpaths and compatible native targets. The canonical
+method contract still supplies the original formal signature and explicit base
+implementation. Python selects the boundary's Ref context when creating the
+callback frame; SV emits its matching selectors. An ancestor-declared callback
+can therefore forward fields added by that generated derived boundary, without
+inventing a different method ID or migrating the field into a temporary slot.
+This does not discover fields of arbitrary unexported dynamic subclasses.
+Optional `ref_native_paths` pairs fixed struct/array selectors with
+their source root or field identity and member path. Generated binders pass the
+original `root.member` or `this.field.member` lvalue, not a decoded value, to the
+target's Ref formal. Array dimensions use wildcard shapes plus runtime logical
+indices, not one generated branch per element. The existing SvTypes integer-queue
+selector prefix carries a fixed-size index area per Ref actual; its size follows
+the source callback's maximum fixed-array rank. Bounds are checked before binding.
+Nested structs, fixed arrays, mixed paths and whole nested aggregate actuals use
+the same route; const source members cannot select writable targets. Existing fixed-slot
+borrow tokens may be resolved by their owning SVX backend, but live moving-slot
+tokens are never converted back to an index/key.
+Optional `ref_lease_calls` advertises a native instance Ref method. Python
+forwards the existing live lease identity, method ID, receiver identity, native
+slot selectors and ordinary request. Zero selectors name the held actual;
+positive selectors name scoped native storage for Python-local actuals. A `-1`
+selector names an exposed SV field slot; paired SvTypes queues carry owner IDs
+and canonical field IDs. Selectors below `-1` identify original callback roots
+by ordinal. Paired path queues also carry fixed subpaths of those roots; their
+owner IDs are zero. These metadata queues are absent when neither fields nor
+original roots occur.
+Fixed field paths reuse the existing field-operation path representation,
+transported as a SvTypes queue of Bit8 queues. Path descriptors carry no value
+operation. Native binders match member names and bounded array indices against
+discovered fixed shapes, and pass the original member/element lvalue. Array
+shape generation does not expand individual elements. Existing moving-element
+tokens still follow the holder route and are never converted to paths.
+The selectors use the existing SvTypes LongInt queue encoding. The native task pump
+resolves that lease to its existing holder endpoint. A generated typed adapter
+invokes the same receiver core. A typed stage per Ref formal selects either the
+holder's actual variable or a local carrier's native slot value. The generator
+emits adapter variants for distinct declared Ref types, not the product of all
+argument combinations, and imposes no extra arity limit. Const binding is checked
+per formal: a read-only held slot cannot supply a writable formal, but writable
+local actuals in that call are allowed. Ordinary Input/Output/Inout and return records are not
+reimplemented by this adapter. Preparation registers the typed adapter factory
+through the existing native Ref preparation entry.
+This preserves queue/dynamic/associative element identity even after removal or
+container replacement, and reuses existing holder cancellation and cleanup.
+The captured-slot route requires an owning task frame and one retained slot, possibly aliased across
+multiple Ref formals and combined with scoped Python-local actuals. Local aliases
+reuse one migration identity. Restoration and release use the existing scoped
+storage patch, including the latest local values after native cancellation.
+For SV fields, typed per-method binding entries receive the already-bound
+Ref formals and replace field placeholders with actual members. Each step
+advances one formal; when owners differ it calls the next owner's typed entry,
+carrying all prior actuals by Ref. After every field is bound, the same native
+receiver core executes. This supports multiple owners and field aliases without
+copying values, generating argument combinations or requiring owner methods to
+have Ref parameters. Only exposed compatible fields have binding cases. The
+owner identity comes from the request, not a possibly incomplete constructor's
+internal receiver ID. Public readonly location metadata is checked before native
+binding, in addition to the native const permissions.
+For field actuals without a captured slot, the same adapters start through the
+existing native Ref runtime service. A typed bootstrap variable supplies only
+the adapter's unused held-type parameter; no caller formal may select it. Every
+actual instead resolves to an SV field or a scoped local slot before the native
+core executes. Function stages/providers are generated as functions, while
+task stages/providers remain tasks. The runtime has matching function/task
+entries, so an SV function callback never enters a task to obtain a field Ref.
+Concrete generated no-Ref function callbacks also execute through the common checked body adapter,
+which establishes their internal element borrows without changing their formals.
+The shared entry's call key includes the actual receiver and method identity;
+it must not collapse distinct nested calls into a generic-entry cycle.
+Private generation catalogs are shared across class descriptions and are not
+manifest inputs or extra class-generation targets. Manifests without native Ref
+methods do not build these catalogs.
+When an element is captured from an original Ref root or a mapped field, the generated holder and
+relative child holders also retain all source callback roots as real Ref
+formals. Source-specific typed stages can then combine that held actual with
+whole roots or fixed struct/array subpaths, scoped local slots and projected
+fields. Runtime root ordinals select only compatible generated source branches;
+readonly roots cannot become writable formals. Parent-container mutation and
+element removal preserve the held actual independently of the root's new
+contents. Pure-virtual callback sources keep their root identities even when no
+direct native-base root route exists. Native candidates span all selected
+classes, including flat class sets without any inheritance lineage.
+Mapped-field owners implement typed capture interfaces for the originating
+callback's root signature. The callback passes its real roots to that entry,
+and the holder keeps them as Ref formals throughout capture, child acquisition
+and native forwarding. A field-only owner can supply this entry without having
+Ref business methods. The private callback catalog and capture IDs are generated
+context, not new manifest inputs or additional class-generation targets. Existing
+field-type holding templates still share the operation code; they are not
+replaced by a second value protocol or a second native business implementation.
+See [root/held integration](../tests/integration/ref_root_lease_tb.sv) for native
+function/task forwarding, mixed owners, live writes and cancellation.
+Distinct leases still require further integration. No saved DPI address,
+new index lookup or copy-in/copy-out stands in for the held variable. Regenerate
+both sides together.
+For a function's moving root actual, the holder is a nested ordinary SV function
+activation. Its loop uses the existing nonblocking Ref step operation, not a task
+endpoint or background holder. Native forwarding selects the same typed receiver
+entry; function stages cannot select task targets. Local slots retain the same
+scoped-storage behavior. Exceptions retire the active capture, and subsequent
+captures receive fresh identities in that function frame. See the
+[function integration](../tests/integration/ref_function_lease_tb.sv) for queue,
+dynamic and associative roots, native function calls, aliases, const permissions,
+exception recovery and zero-time cleanup. Queue value SET uses unpacked
+concatenation, `queue = {field_wire}`, to construct replacement storage instead
+of relying on a plain temporary assignment. The String test strictly requires
+the old held element to stay separate from the new queue and records pure SV
+variable-assignment/concatenation baselines. Fixed-array SET keeps ordinary
+assignment so existing fixed element slots are not replaced.
+For function callbacks with Ref formals, moving projected fields reuse that
+function holder and layout selector, including fields on another owner. A typed
+function-only field provider receives the original roots and a controller for
+their originating receiver. Original-root native routes return through that
+controller; held/root/local/field mixed calls use the existing typed native
+entry. No task provider, extra business implementation or copied original-root
+storage is involved. Both ordinary field setters and path-aware queue SET use
+fresh queue construction; the ordinary queue accessor macro is
+`SVX_QUEUE_FIELD_ACCESSORS`. See the
+[field integration](../tests/integration/ref_function_field_tb.sv).
+Function callbacks without Ref formals use the same synchronous frame and
+function provider. Zero-root interfaces omit empty type-parameter lists and
+argument separators; no dummy parameter is added to the public method. Static
+callbacks with no original roots do not need a `this` controller. With explicit
+stable-path consent, additional Ref actuals use the existing typed field/root
+binder rather than starting simultaneous function captures. Each stage selects
+one real SV lvalue and passes it by ref to the next stage, including dynamic
+indices, associative keys and supported nested members. It does not enumerate
+the product of argument combinations, copy values or add a worker. An active
+Input temporary may supply the current holding activation without also being a
+Ref actual of the native call. Scalar/fixed-only function signatures keep their direct loops
+when the selected project has no moving projected fields.
+Input/Output/Inout and return values keep their existing SvTypes call records.
+When a Python value formal is forwarded to a native Ref, the scoped-storage
+experiment temporarily binds that formal's local storage, not its original
+caller. Nested forwarding reuses the same temporary slot. The binding restores
+the local value before the enclosing direction contract performs its normal
+copyout; exception/cancellation cleanup does not publish an outer value formal.
+Unassigned Output remains an error before allocation. This is part of the
+isolated dependency patch, not a new released SvTypes API.
+The root route is not a saved-address or value-copy mechanism and is independent
+of the experimental Python-local migration patch. Existing artifacts must be
+regenerated; the capability alone cannot enable code absent from their SV side.
+Pure-virtual SV callbacks and Python-introduced callbacks advertise
+`ref_root_self=False` and only emit binders for concrete SV target methods.
+Python methods introduced between SV ancestors and descendants can forward
+their retained formals to those ancestors without acquiring a fictitious native
+self implementation. No helper calls the nonexistent pure base;
+an explicit attempt reports its canonical method ID and the pure-base reason.
+Direct-root helper names include the source name length, so suffix-like native
+method names such as `probe`, `probe_call` and `probe_0` do not collide with
+helper core/stage names. These are private names; public source names stay intact.
+Other-owner fields, class/VIF handle slots and multiple stable element paths
+are covered by the typed field and element fixtures. Dynamic element paths
+require the explicit stability promise; this does not promise identity after
+arbitrary container deletion or replacement. Final bidirectional qualification
+and the public dependency contract remain open.
+The fixed-member fixture covers unrelated target receivers, explicit base
+selection on a derived target, source field ownership and cancellation.
+The four-level integration fixture
+covers explicit ancestor selection and Python-introduced function/task forwarding,
+including live original actuals, projected members and cancellation cleanup.
+Native Ref compatibility compares the SV type spelling, nominal unified type
+and wire encoding, not the Python codec import path. A projected Python
+`svtypes.Int()` field and an SV-discovered `int` formal may therefore share a
+native binding even when one codec is module-backed and the other uses a
+standard SvTypes identity. Different native spelling, nominal type, encoding
+or handle declaration still does not produce a candidate.
+Alternating source-managed layouts collect native collection typedefs from
+Ref signatures as well as ordinary call-record fields. A Ref-only queue method
+therefore still gets its required alias even when no Request/Response record
+contains the queue, or when the artifact has no ordinary call records at all.
+The root invocation keeps request bytes in SV-managed queues and decodes its
+ordinary request record before native execution. It does not keep a native
+request payload awaiting cleanup after a timed operation that can be disabled.
+
+Every generated task callback registers its live frame with the existing
+independent process supervisor, including time spent in a direct native root
+call. Normal completion unregisters the frame; external disable wakes the
+suspended Python stack for cleanup without leaving it waiting for a dead SV
+process. Function callbacks still execute without advancing simulation time.
+Protected invocation cancellation first closes its independent Ref evaluators
+in reverse order, before waiting for any legacy DPI Python stack to unwind.
+The native close operation still defers destruction of an evaluator executing
+a protected native call. A closing-frame marker remains until normal retirement
+or owner termination, so a late service continuation reports cancellation rather
+than trying to resume an already-closed Python frame. Unknown unrelated IDs
+keep their normal error. This ordering also preserves the latest value when a
+Python-local field is temporarily bound to a native slot across nested callbacks.
+After the worker has stopped, internal cancellation signals discard their
+traceback references so completed callback locals do not depend on automatic
+Python garbage collection. User exceptions retain their diagnostic tracebacks.
+
+Schema 2.12 retains the same optional `ref_layout` on source-discovered instance
+fields, including fields declared in ancestor classes. Each field keeps its
+declaring owner and native typedef/member types; excluded and local fields are
+not collected. The metadata survives a separate manifest/generation workflow
+without entering the runtime value contract. Metadata alone does not enable
+typed owner-field borrowing: that also requires the generated provider and
+task-frame entry described below. Existing fixed-slot field behavior is
+unchanged. Legacy/manual field declarations may omit this layout.
+Collecting native layout information does not request additional value exports;
+otherwise-unused internal typedefs stay unexported. Unpacked dimensions are
+validated in declarator position, including string, real and shortreal arrays.
+Fresh native bridges also emit a private optional field-capture provider for
+moving-container fields, with typed holding services shared by native type.
+Its member routing stays in the class; reusable services live in the existing
+field macro support. Task callbacks without root Ref formals use a common
+ref-free pump to connect Python field borrowing to the native provider, retaining
+the existing parameter list and Input/Output/Inout behavior. The body is checked
+even when its legacy parameters have no SvTypes annotations. Borrow tokens are
+call-scoped, and closing the frame does not close the whole field owner or
+invalidate a different concurrent frame. The owner-field integration fixture
+also exercises nested struct/queue scalars and class/interface handle slots
+after their outer container entries are deleted.
+Handwritten dispatchable classes need not implement the private provider, and
+legacy artifacts remain valid without it; regenerate both sides to enable this
+new task path. Current SV/native runtimes also route direct `svx_start` exports
+through this frame and the existing invocation supervisor. SV orchestrates the
+frame directly; native functions only check readiness and report errors under
+the configured policy. There is no outer C-to-SV startup callback and no extra
+generated Ref parameter. A statically initialized SV supervisor, outside the
+user's fork tree, retires ended scopes in the same simulation time after a
+scheduler handoff. Potentially blocking native calls and Python children share
+an independent executor, so external kill/disable can cancel their public waiter
+without abandoning the native stack. Ordinary Ref access stays on its direct
+path. See the [Ref lifecycle contract](SVX_API_REFERENCE.md#experimental-python-api)
+for cleanup, cancellation and remaining support boundaries.
+Export bodies follow the same checked-source rules as
+task callback bodies, including named carrier declarations and rejection of
+actual carrier escapes. Ordinary Python syntax, including lambdas and
+generators, is not itself forbidden; deferred work must not capture a Ref.
+Older SV runtimes keep their legacy startup behavior without the new field
+capability. Fresh task bridges with root Ref formals reuse the same provider and
+lease table through a joined typed continuation, retaining their original Ref
+arguments while owner-member slots are held. No Ref actual is copied into a
+class field or passed through an unjoined child process. Both a root queue element
+and an owner queue element can remain bound after deletion from their containers;
+cancellation retires the frame and its leases without closing the owner.
+Instance functions with native Ref formals, and instance/static functions
+without Ref formals, use the function-only provider
+described above. Repeated identical stable paths share a native activation;
+releasing one alias does not invalidate another. Additional independent stable
+paths bind to actual SV variables through the same typed entry; separate arbitrary
+holding activations are still not merged. The user must preserve the selected
+paths throughout nested forwarding and waits, while value writes remain live.
+Typed routing stages declare their temporary variables at function scope, not
+inside selector branches. Handle element matching checks both the SvTypes value
+codec and native endpoint metadata: a class/VIF declaration is not compared to
+the textual `remote_ref` wire declaration. Packed struct holders retain the whole
+variable; they do not generate illegal independent Ref actuals for its bit fields.
+Fixed-member discovery propagates the same endpoint metadata through array
+dimensions, for both original formals and declaration-owned fields. Scalar leaves
+do not retain the parent collection binding. Codec shape and native endpoint
+checks remain separate when discovering a compatible native method or binder.
+
+Native Ref layouts keep source enum/struct typedef names, not their generated
+codec helper names. An outer collection over a named inner array preserves that
+alias boundary, for example `Row rows[2]` when `Row` itself is a queue typedef.
+Generated holders put unpacked dimensions after the formal name; dimensions
+hidden inside `Row` are not repeated on the declaration.
+
+Packed bit/logic ranges do not need a zero lower bound. Native declarations keep
+ranges such as `[19:16]`, `[-2:-5]`, `[2:5]` and `[5:4][2:5]`; SvTypes represents
+their width, signedness, state domain and packed shape. Transfer preserves bit
+significance: the left endpoint is the most significant position, even for an
+ascending range. Python receives a SvTypes packed value, not an SV-indexed array;
+the original numeric SV indices are not Python indices. This applies to fields,
+method arguments/results and packed struct members. It does not change the
+separate support rules for unpacked-array indices.
 
 ## Compilation-Unit Values
 

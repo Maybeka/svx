@@ -171,7 +171,7 @@ def test_public_static_emission_registers_source_without_constructing(generated_
         scale_request(), function_context=True,
     )
     assert response
-    assert '@staticmethod\n    def scale(delta):' in source
+    assert f'@staticmethod\n    @_svx__checked_call_gateway({(ROOT_ID + "#scale")!r})\n    def scale(delta):' in source
     assert 'invoke_sv_static(' in source
     sv = inheritance.emit_sv_mirrors(model)
     assert 'static function int scale(input int delta)' in sv

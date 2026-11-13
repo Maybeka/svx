@@ -19,9 +19,15 @@ def _package_tree(pyslang, enabled):
 
 def _package_symbols(package, syntax):
     symbols = set()
+    classes = {str(member.name).strip() for member in package.members
+               if member.kind == syntax.SyntaxKind.ClassDeclaration}
     for member in package.members:
         kind = member.kind
         if kind in (syntax.SyntaxKind.FunctionDeclaration, syntax.SyntaxKind.TaskDeclaration):
+            name = member.prototype.name
+            if name.kind == syntax.SyntaxKind.ScopedName:
+                assert str(name.left).strip() in classes, 'unrecognized out-of-block class method'
+                continue
             symbols.add(str(member.prototype.name).strip())
         elif kind == syntax.SyntaxKind.DPIImport:
             symbols.add(str(member.method.name).strip())
@@ -34,6 +40,22 @@ def _package_symbols(package, syntax):
         elif kind not in (syntax.SyntaxKind.TimeUnitsDeclaration, syntax.SyntaxKind.DPIExport):
             pytest.fail(f"unhandled package declaration kind: {kind}")
     return symbols
+
+
+def test_inventory_scanner_keeps_out_of_block_methods_in_their_class():
+    pyslang = pytest.importorskip('pyslang')
+    tree = pyslang.syntax.SyntaxTree.fromText('''package methods;
+      class Worker;
+        extern function void run();
+      endclass
+      function void Worker::run(); endfunction
+      function void package_run(); endfunction
+    endpackage''')
+    assert not list(tree.diagnostics)
+    package = tree.root
+    if package.kind == pyslang.syntax.SyntaxKind.CompilationUnit:
+        package = package.members[0]
+    assert _package_symbols(package, pyslang.syntax) == {'Worker', 'package_run'}
 
 
 def _classification():

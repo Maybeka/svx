@@ -6,6 +6,7 @@
 from __future__ import annotations
 from svx import _native
 from svx.inheritance import bind_instance, encode_constructor, invoke_sv, register_constructor, register_contract
+from svx.inheritance import _checked_sv_call_gateway as _svx__checked_call_gateway
 
 from examples.foreign_handles.python_api import HandlePortal as _ForeignHandlePortal
 
@@ -30,9 +31,12 @@ class HandlePortal(_ForeignHandlePortal):
 
     def __svx_dispatch_foreign__(self, method_name: str, *args):
         return getattr(_ForeignHandlePortal, method_name)(self, *args)
+    __svx_foreign_python_class__ = _ForeignHandlePortal
 
+    @_svx__checked_call_gateway('py://examples/foreign_handles/HandlePortal#retain_packet')
     def retain_packet(self, packet):
         return invoke_sv(self._svx_remote_object_id, 'py://examples/foreign_handles/HandlePortal#retain_packet', {'packet': packet})
 
+    @_svx__checked_call_gateway('py://examples/foreign_handles/HandlePortal#exercise_bus')
     def exercise_bus(self, bus):
         return invoke_sv(self._svx_remote_object_id, 'py://examples/foreign_handles/HandlePortal#exercise_bus', {'bus': bus})

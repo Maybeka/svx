@@ -16,7 +16,7 @@
       "language": "python",
       "module": "svx_py.examples.python_owned_inheritance.base_monitor",
       "path": "python/svx_py/examples/python_owned_inheritance/base_monitor.py",
-      "sha256": "b4c1cf7d26908a406ebf39d595f09c2c30fd84ec62a5a136fd7e1c9b8d53c86d"
+      "sha256": "4dee5b8f068ee5e57a3863bb6390a4bf90f26d8ceaeaee4484209280d7f9d8b3"
     },
     {
       "language": "python",
@@ -51,7 +51,7 @@
     {
       "language": "systemverilog",
       "path": "inheritance_mirrors.sv",
-      "sha256": "b3e19698d416e888a2d4c3cb0bc1082f1d68cc1b9771e871a6adcb08f301dd3a"
+      "sha256": "fb50b688394546168c6e0eb87679a6d2a491ca31945ef7874d514d0668e0a8c6"
     }
   ],
   "callables": [
@@ -129,11 +129,15 @@
     "svx_support": [
       {
         "path": "../../../sv/svx_accessors.svh",
-        "sha256": "121a688716817e1da77c91f9b2a2de89470f998d90bd9ca0ce5baca442242f02"
+        "sha256": "5b91b73dc6f4a50de86400cb36b4aa7c8e090abab000546a9b68d1566e566c43"
       },
       {
         "path": "../../../sv/svx_inheritance.sv",
-        "sha256": "72fa7501db25b7941406ed490d5ccb1d0d35c55245b726bf53de1ad87f86aa59"
+        "sha256": "18e3cb383f87963e997a46bb1d8c71441d1656ac8377f3f92039f8dbc7ebad72"
+      },
+      {
+        "path": "../../../sv/svx_ref_service.sv",
+        "sha256": "c71563557308cc461dbc5926d392dac56553ae4b4d2262be0d9d6d00595e281e"
       }
     ]
   },
@@ -146,7 +150,12 @@
     "py://examples/python_owned_inheritance/base_monitor/BaseMonitor#notify": [
       {
         "language": "python",
-        "line": 38,
+        "line": 40,
+        "path": "python/svx_py/examples/python_owned_inheritance/base_monitor.py"
+      },
+      {
+        "language": "python",
+        "line": 42,
         "path": "python/svx_py/examples/python_owned_inheritance/base_monitor.py"
       },
       {
@@ -156,14 +165,19 @@
       },
       {
         "language": "systemverilog",
-        "line": 438,
+        "line": 457,
         "path": "inheritance_mirrors.sv"
       }
     ],
     "py://examples/python_owned_inheritance/base_monitor/BaseMonitor#sample": [
       {
         "language": "python",
-        "line": 35,
+        "line": 36,
+        "path": "python/svx_py/examples/python_owned_inheritance/base_monitor.py"
+      },
+      {
+        "language": "python",
+        "line": 38,
         "path": "python/svx_py/examples/python_owned_inheritance/base_monitor.py"
       },
       {
@@ -173,7 +187,7 @@
       },
       {
         "language": "systemverilog",
-        "line": 461,
+        "line": 480,
         "path": "inheritance_mirrors.sv"
       }
     ]

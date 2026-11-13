@@ -16,6 +16,13 @@
   `SVX_FIELD_GETTER(TYPE, GETTER, MEMBER) \
   `SVX_FIELD_SETTER(TYPE, SETTER, MEMBER)
 
+// Construct fresh queue storage so an outstanding element ref stays detached.
+`define SVX_QUEUE_FIELD_ACCESSORS(TYPE, GETTER, SETTER, MEMBER) \
+  `SVX_FIELD_GETTER(TYPE, GETTER, MEMBER) \
+  function void SETTER(input TYPE _svx__value); \
+    MEMBER = {_svx__value}; \
+  endfunction
+
 `define SVX_FIELD_READ_PAYLOAD(TYPE, PACKER, VALUE) \
   TYPE _svx__value; \
   if (bytes.size() != 0) begin \

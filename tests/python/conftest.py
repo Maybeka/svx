@@ -5,6 +5,16 @@ import pytest
 
 
 @pytest.fixture
+def dynamic_element_refs(monkeypatch):
+    import svx
+    from svx import ref_policy
+    monkeypatch.setattr(ref_policy, '_dynamic_element_refs_enabled', False)
+    # Some internal stress regressions deliberately exceed the public stability
+    # promise; they are not examples of supported user mutation during Ref.
+    svx.enable_dynamic_element_refs(assume_stable=True)
+
+
+@pytest.fixture
 def generated_artifacts(tmp_path, monkeypatch):
     snapshots = []
 

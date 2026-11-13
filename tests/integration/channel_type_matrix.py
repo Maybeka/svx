@@ -51,35 +51,36 @@ def make_value(index: int) -> MatrixValue:
     if index:
         node = MatrixNode()
         node.number.value = index
-        node.link = node
-        value.first = node
-        value.shared_node = node
+        node.link.value = node
+        value.first.value = node
+        value.shared_node.value = node
     else:
-        value.first = None
-        value.shared_node = None
+        value.first.value = None
+        value.shared_node.value = None
     value.reference.value = RemoteRefValue("sv://matrix/Opaque", 0)
     return value
 
 
 def verify_value(value: MatrixValue, index: int) -> None:
-    assert value.packed_value.value == 0x1234
-    assert value.four_state.value == LogicValue(9, 0x15, 0x40, 0x100)
-    assert value.mode.value == MatrixMode.MATRIX_SECOND
-    assert value.text.value == f"iteration-{index}"
-    assert value.real_value.value == 1.25
-    assert value.fixed.value == [1, -2, 3]
-    assert value.dynamic.value == [index, -7]
-    assert value.queue_value.value == [8, 9]
-    assert value.nested.value == [[1, 2], [3]]
-    assert value.lookup.value == {"alpha": 17, "beta": -4}
+    record = value.value
+    assert record.packed_value.value == 0x1234
+    assert record.four_state.value == LogicValue(9, 0x15, 0x40, 0x100)
+    assert record.mode.value == MatrixMode.MATRIX_SECOND
+    assert record.text.value == f"iteration-{index}"
+    assert record.real_value.value == 1.25
+    assert record.fixed.value == [1, -2, 3]
+    assert record.dynamic.value == [index, -7]
+    assert record.queue_value.value == [8, 9]
+    assert record.nested.value == [[1, 2], [3]]
+    assert record.lookup.value == {"alpha": 17, "beta": -4}
     if index:
-        node = value.first
-        assert node is value.shared_node
-        assert node.link is node
+        node = record.first.value
+        assert node is record.shared_node.value
+        assert node.link.value is node
         assert node.number.value == index
     else:
-        assert value.first is None and value.shared_node is None
-    assert value.reference.value == RemoteRefValue("sv://matrix/Opaque", 0)
+        assert record.first.value is None and record.shared_node.value is None
+    assert record.reference.value == RemoteRefValue("sv://matrix/Opaque", 0)
 
 
 @svx.export(name="channel_matrix.run")

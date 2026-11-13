@@ -1,4 +1,7 @@
 #include "svx/context.hpp"
+#include "svx/inheritance_call_frame.hpp"
+#include "svx/python_runtime.hpp"
+#include "svx/sv_dpi.hpp"
 
 #include <unordered_map>
 
@@ -14,6 +17,7 @@ struct ExecutionContext::State {
   PyThreadState *thread_state;
   int process_index;
   std::shared_ptr<State> previous;
+  std::unique_ptr<InheritanceCallFrame> call_frame;
 };
 
 ExecutionContext::ExecutionContext(std::string source, int process_index) {
@@ -26,8 +30,14 @@ ExecutionContext::ExecutionContext(std::string source, int process_index) {
       process_index = previous->process_index;
     }
   }
+  std::unique_ptr<InheritanceCallFrame> call_frame;
+  if (previous == nullptr && !InheritanceCallFrame::contains_evaluator(thread_state)) {
+    int actual_process = process_index;
+    const auto context = dpi::inheritance_context_id(&actual_process);
+    call_frame = std::make_unique<InheritanceCallFrame>(context, thread_state, source);
+  }
   m_state = std::make_shared<State>(State{std::move(source), thread_state,
-                                          process_index, std::move(previous)});
+      process_index, std::move(previous), std::move(call_frame)});
   g_contexts[thread_state] = m_state;
 }
 
@@ -69,6 +79,27 @@ void ExecutionContext::restore(PyThreadState *thread_state) {
   if (thread_state != nullptr) {
     PyThreadState_Swap(thread_state);
   }
+}
+
+void ExecutionContext::restore_parent(PyThreadState *thread_state, std::uint64_t identity) {
+  // A child may outlive its parent evaluator, and Python can reuse its address.
+  auto *interpreter = PyThreadState_GetInterpreter(PyThreadState_Get());
+  for (auto *state = PyInterpreterState_ThreadHead(interpreter); state != nullptr;
+       state = PyThreadState_Next(state)) {
+    if (state == thread_state && PyThreadState_GetID(state) == identity) {
+      PyThreadState_Swap(state);
+      return;
+    }
+  }
+  PyThreadState_Swap(runtime_idle_thread_state());
+}
+
+void ExecutionContext::retire(PyThreadState *thread_state) {
+  auto found = g_contexts.find(thread_state);
+  if (found == g_contexts.end()) return;
+  for (auto state = found->second; state != nullptr; state = state->previous)
+    state->call_frame.reset();
+  g_contexts.erase(found);
 }
 
 const char *ExecutionContext::source() const { return m_state->source.c_str(); }

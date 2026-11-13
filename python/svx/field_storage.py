@@ -16,6 +16,7 @@ from typing import Protocol
 
 from .errors import SVXInheritanceError
 from ._inheritance_diagnostics import inheritance_boundary
+from ._fixed_slot_borrow import FixedSlotBorrows
 
 
 @dataclass(frozen=True)
@@ -31,6 +32,13 @@ class FieldStorageKey:
             raise ValueError("SVX field storage object id must be an unsigned non-zero 64-bit integer")
         if not isinstance(self.field_id, str) or not self.field_id:
             raise ValueError("SVX field storage field id must be non-empty")
+
+
+@dataclass(frozen=True)
+class _FieldBorrow:
+    frame: object
+    token: object
+    key: FieldStorageKey
 
 
 class FieldTransport(Protocol):
@@ -190,24 +198,117 @@ class _NativeFieldTransport:
                 raise SVXInheritanceError("SVX field set requires SvTypes payload bytes")
             _native.inheritance_call_sv(object_id, f"{field_id}@svx_field_set", payload, function=True)
             return None
-        _native.inheritance_call_sv(
+        result = _native.inheritance_call_sv(
             object_id,
             f"{field_id}@svx_field_operation",
             _field_operation_wire(path, operation, payload),
             function=True,
         )
-        return None
+        return result if operation == 'pop' else None
 
 
-class SVXFieldStorage:
+class SVXFieldStorage(FixedSlotBorrows):
     """One session-scoped backend instance used by selected mirror fields."""
+
+    value_arguments_by_path = True
 
     def __init__(self, transport: FieldTransport | None = None) -> None:
         self._transport = transport or _NativeFieldTransport()
         self._closed = False
+        self._borrows = {}
+        self._field_borrows = set()
 
     def close(self) -> None:
         self._closed = True
+        self._borrows.clear()
+        self._field_borrows.clear()
+
+    def _close_frame_borrows(self, frame):
+        self._field_borrows = {token for token in self._field_borrows if token.frame is not frame}
+
+    def _field_borrow(self, token):
+        if not isinstance(token, _FieldBorrow):
+            return None
+        if self._closed or token not in self._field_borrows or token.frame.closed:
+            from svtypes import ExternalStorageClosedError
+            raise ExternalStorageClosedError(f'{self._borrow_label(token.key)}: borrow is closed')
+        return token
+
+    def acquire_borrow(self, key, descriptor, path):
+        import svtypes
+        from ._ref_continuation import current_ref_frame
+
+        self._check_borrow_access(key)
+        from .ref_policy import require_element_ref
+        require_element_ref(descriptor, path, where=self._borrow_label(key), allow_temporary=True)
+        selected = descriptor
+        for segment in path:
+            if isinstance(selected.codec, (svtypes.DynArray, svtypes.AssocArray)):
+                frame = current_ref_frame()
+                if frame is None:
+                    return super().acquire_borrow(key, descriptor, path)
+                if frame._use_stable_path(f'_svx__field:{key.object_id}:{key.field_id}', path, False):
+                    return self._acquire_stable_path_borrow(key, descriptor, path)
+                token = _FieldBorrow(frame, frame.acquire_field_borrow(key, descriptor, path, self), key)
+                self._field_borrows.add(token)
+                return token
+            selected = selected.resolve_path(svtypes.FieldPath((segment,)))
+        return super().acquire_borrow(key, descriptor, path)
+
+    def acquire_borrow_child(self, token, path):
+        live = self._field_borrow(token)
+        if live is None:
+            return super().acquire_borrow_child(token, path)
+        child = _FieldBorrow(live.frame, live.frame.acquire_borrow_child(live.token, path), live.key)
+        self._field_borrows.add(child)
+        return child
+
+    def validate_ref_borrow(self, token):
+        live = self._field_borrow(token)
+        if live is None:
+            from .ref_policy import require_element_ref
+            key, descriptor, path = self._borrow_location(token)
+            require_element_ref(descriptor, path, where=self._borrow_label(key))
+        else:
+            live.frame.validate_ref_borrow(live.token)
+
+    def read_borrow_path(self, token, path):
+        live = self._field_borrow(token)
+        return (super().read_borrow_path(token, path) if live is None else
+                live.frame.read_borrow_path(live.token, path))
+
+    def write_borrow_path(self, token, path, operation, payload):
+        live = self._field_borrow(token)
+        return (super().write_borrow_path(token, path, operation, payload) if live is None else
+                live.frame.write_borrow_path(live.token, path, operation, payload))
+
+    def read_borrow(self, token):
+        live = self._field_borrow(token)
+        return super().read_borrow(token) if live is None else live.frame.read_borrow(live.token)
+
+    def write_borrow(self, token, payload):
+        live = self._field_borrow(token)
+        if live is None:
+            return super().write_borrow(token, payload)
+        return live.frame.write_borrow(live.token, payload)
+
+    def release_borrow(self, token):
+        if not isinstance(token, _FieldBorrow):
+            return super().release_borrow(token)
+        if token not in self._field_borrows:
+            return
+        self._field_borrows.remove(token)
+        if not token.frame.closed:
+            token.frame.release_borrow(token.token)
+
+    def _check_borrow_access(self, key):
+        if self._closed:
+            raise SVXInheritanceError('SVX field storage session is closed')
+        self._binding(key)
+
+    @staticmethod
+    def _borrow_label(key):
+        return f'SVX field {key.field_id!r} on object {key.object_id}'
 
     def read(self, key: object, descriptor: object, path: object) -> bytes:
         if self._closed:

@@ -207,6 +207,30 @@ def test_runtime_publishing_does_not_construct_user_tests(monkeypatch):
     assert not constructed
 
 
+def test_checked_bootstrap_keeps_user_sources_checked(monkeypatch):
+    from svtypes import CheckedAccessError, Int, run_checked
+    from uvmx import bootstrap
+
+    messages = []
+
+    def invalid_user_code():
+        number = Int()
+        alias = number
+
+    def channel(name):
+        try:
+            run_checked(invalid_user_code)
+        except CheckedAccessError:
+            pass
+        else:
+            raise AssertionError('bootstrap scope trusted user sources')
+        return SimpleNamespace(put=messages.append)
+
+    monkeypatch.setattr(bootstrap.svx, 'channel', channel)
+    run_checked(bootstrap._publish_tests)
+    assert messages[-1].finished.value == 1
+
+
 def test_fixed_callback_support_matches_public_generator():
     from uvmx.bootstrap import PHASE_ADAPTER
     support = Path(__file__).parents[2] / 'sv/uvmx_callbacks.sv'

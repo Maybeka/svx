@@ -17,6 +17,7 @@ public:
   PythonProcess &operator=(const PythonProcess &) = delete;
 
   int exec();
+  void cancel_unstarted();
   void set_sv_index(int index);
   int sv_index() const;
   bool failed() const;

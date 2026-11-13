@@ -237,6 +237,30 @@ void runtime_init_with_signal_declarations(
   }
 }
 
+bool runtime_export_ready(const char *export_name) {
+  if (!require_runtime_ready("svx_start")) return false;
+  report_deferred_fatal();
+  PyGILState_STATE gstate = PyGILState_Ensure();
+  PyObject *callable = call_registry_resolve(export_name);
+  if (callable == nullptr) {
+    const std::string source = std::string("svx_start('") + export_name + "')";
+    handle_python_exception(source.c_str());
+  }
+  const bool ready = callable != nullptr;
+  Py_XDECREF(callable);
+  PyGILState_Release(gstate);
+  return ready;
+}
+
+void runtime_export_error(const char *export_name, const char *error) {
+  if (std::string(error).rfind("SVX1|cancelled|", 0) == 0) return;
+  PyGILState_STATE gstate = PyGILState_Ensure();
+  const std::string source = std::string("svx_start('") + export_name + "')";
+  PyErr_SetString(PyExc_RuntimeError, error);
+  handle_python_exception(source.c_str());
+  PyGILState_Release(gstate);
+}
+
 bool runtime_start(const char *export_name) {
   if (!require_runtime_ready("svx_start")) return false;
   report_deferred_fatal();
@@ -403,6 +427,14 @@ int svx_runtime_start(const char *export_name) {
     svx::dpi::acknowledge_disabled_state();
   }
   return disabled ? 1 : 0;
+}
+
+unsigned char _svx__runtime_start_ready(const char *export_name) {
+  return svx::runtime_export_ready(export_name) ? 1 : 0;
+}
+
+void _svx__runtime_start_error(const char *export_name, const char *error) {
+  svx::runtime_export_error(export_name, error);
 }
 
 int svx_runtime_shutdown() {

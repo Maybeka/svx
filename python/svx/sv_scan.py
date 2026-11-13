@@ -385,7 +385,8 @@ def _method_fact(item: object, *, include_constructor: bool = False) -> SVInterf
         # Only an omitted direction carries the preceding type forward.
         explicit_direction = _token_text(getattr(port, "direction", None) or "")
         if explicit_direction:
-            direction = explicit_direction
+            direction = ('const ref' if explicit_direction == 'ref'
+                         and _token_text(getattr(port, 'constKeyword', None) or '') else explicit_direction)
             sv_type = "logic"
         sv_type = str(getattr(port, "dataType", None) or "").strip() or sv_type
         parameters.append(SVInterfaceParameterFact(
@@ -652,7 +653,14 @@ def scan_sv_sources(paths: Iterable[Path], *, allow_no_packages: bool = False, p
             if resolved in facts:
                 facts[fact.symbol] = replace(fact, direct_base=resolved)
         for alias_symbol, source_symbol in alias_sources.items():
-            facts[alias_symbol] = replace(facts[source_symbol], symbol=alias_symbol, parameter_kinds=())
+            source = facts[source_symbol]
+            base = source.direct_base
+            # A typedef changes the public name, not the lexical scope in which
+            # its original class resolved an unqualified base declaration.
+            if base and '::' not in base:
+                base = source_symbol.rsplit('::', 1)[0] + '::' + base
+            facts[alias_symbol] = replace(source, symbol=alias_symbol,
+                                         direct_base=base, parameter_kinds=())
     if state is not None:
         state.class_inventories[inventory_key()] = dict(facts)
         state.class_inventory_builds += 1
@@ -1007,11 +1015,17 @@ def discover_sv_class_declarations(
             for argument in member.arguments:
                 direction = directions[argument.direction.name]
                 if direction == "ref":
-                    report(f"{location}.{argument.name} uses unsupported ref")
-                    continue
-                binding = attempt(value_type, argument.type, f"{location}.{argument.name}")
-                if binding is not None:
-                    entry = {"name": argument.name, "direction": direction, **binding}
+                    from pyslang.ast import VariableFlags
+                    if argument.flags & VariableFlags.Const:
+                        direction = "const ref"
+                converted = attempt(value_type, argument.type, f"{location}.{argument.name}")
+                if converted is not None:
+                    entry = {"name": argument.name, "direction": direction, **converted}
+                    if direction in {'ref', 'const ref'}:
+                        from .ref_layout import discover_ref_layout
+                        entry['ref_layout'] = discover_ref_layout(
+                            argument.type, binding, where=f'{location}.{argument.name}',
+                            value_exports=value_exports)
                     syntax = argument.syntax
                     initializer = getattr(syntax, 'initializer', None)
                     if location.endswith('.new') and initializer is not None:
@@ -1025,6 +1039,7 @@ def discover_sv_class_declarations(
             if handle is not None:
                 result["handle"] = handle
             return result
+
 
         methods = []
         from .export_diagnostics import attempt, report
@@ -1065,7 +1080,11 @@ def discover_sv_class_declarations(
                 continue
             field_type = attempt(value_type, member.type, f"{symbol}.{field.name}")
             if field_type is not None:
-                fields.append({"name": field.name, **field_type})
+                from .ref_layout import discover_ref_layout
+                fields.append({"name": field.name, **field_type,
+                               'ref_layout': discover_ref_layout(
+                                   member.type, binding, where=f'{symbol}.{field.name}',
+                                   value_exports=value_exports)})
         if value_exports is not None and _unit_scope(symbol) is None and _instance_scope(symbol) is None:
             value_exports.publish_class_values(source, symbol)
         declaration = {"canonical_id": class_id, "language": "sv", "symbol": symbol,
@@ -1084,6 +1103,11 @@ def discover_sv_class_declarations(
             declaration['source_scope'] = instance_analysis.scopes[symbol]
         if specialization is not None:
             declaration["specialization"] = specialization
+        if source.genericClass is not None and not fact.parameter_kinds:
+            # A class typedef keeps its public alias and object identity, but
+            # bridge inheritance uses the exact underlying closed type. Some
+            # tools miscompile super calls through a generic-class typedef.
+            declaration['native_type'] = _canonical_sv_handle_type(source)
         visiting.remove(class_id)
         collected[class_id] = declaration
         return declaration
@@ -1642,6 +1666,8 @@ def _validate_member_types(declarations, paths, facts, *, parse_options=None, co
         if not isinstance(symbol, str):
             continue
         checks = []
+        if declaration.get('native_type') is not None:
+            checks.append(('native_type', 'native_type', None, declaration['native_type'], 'native_type'))
         value_typedefs = {}
         def build_expected_type(raw_binding, handle, aliases):
             expected = _declared_sv_type(raw_binding, handle)
@@ -1865,21 +1891,28 @@ def _compare_signature_probes(compilation, probes):
                 )
             for index, (parameter, argument) in enumerate(zip(parameters, arguments)):
                 direction = directions[argument.direction.name]
+                if direction == "ref":
+                    from pyslang.ast import VariableFlags
+                    if argument.flags & VariableFlags.Const:
+                        direction = "const ref"
                 if (parameter.get("name") != argument.name
                     or parameter.get("direction", "input") != direction):
                     raise SVXInheritanceError(
                         f"SV declaration {symbol}.new parameter {index} expects {direction} {argument.name}"
                     )
         for index, (kind, name, argument_index, spelling, location) in enumerate(checks):
-            member = source_constructor if kind == "constructor" else member_named(name)
-            actual_field = getattr(member, 'type', None) if kind == 'field' else None
-            arguments = arguments_of(name, member) if kind != 'field' else None
-            if member is None or (actual_field is None if kind == 'field' else arguments is None):
-                raise SVXInheritanceError(f"cannot resolve SV signature {symbol}.{name} in supplied sources")
-            if kind == 'field' and member.visibility.name == 'Local':
-                raise SVXInheritanceError(f"SV declaration {symbol}.{name} cannot expose a local member")
-            actual = (actual_field if kind == "field" else member.returnType if argument_index is None
-                      else arguments[argument_index].type)
+            if kind == 'native_type':
+                actual = source
+            else:
+                member = source_constructor if kind == "constructor" else member_named(name)
+                actual_field = getattr(member, 'type', None) if kind == 'field' else None
+                arguments = arguments_of(name, member) if kind != 'field' else None
+                if member is None or (actual_field is None if kind == 'field' else arguments is None):
+                    raise SVXInheritanceError(f"cannot resolve SV signature {symbol}.{name} in supplied sources")
+                if kind == 'field' and member.visibility.name == 'Local':
+                    raise SVXInheritanceError(f"SV declaration {symbol}.{name} cannot expose a local member")
+                actual = (actual_field if kind == "field" else member.returnType if argument_index is None
+                          else arguments[argument_index].type)
             # Closed names resolve identically within this probe's class scope.
             # Keep return/formal contexts separate, and leave expressions uncached.
             expected_key = ((spelling, argument_index is None) if re.fullmatch(

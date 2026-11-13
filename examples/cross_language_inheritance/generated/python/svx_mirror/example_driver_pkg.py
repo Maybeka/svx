@@ -7,6 +7,7 @@ from __future__ import annotations
 from svx import _native
 from svx.declarations import SVMirror, _register_source_mirror_implementation
 from svx.inheritance import bind_instance, encode_constructor, invoke_sv, invoke_sv_static, register_constructor, register_contract, register_python_subclass
+from svx.inheritance import _checked_sv_call_gateway as _svx__checked_call_gateway
 
 # --- SvTypes call contracts (private bridge metadata) ---
 from svx_support.svx_mirror.example_driver_pkg import example_driver_pkg_BaseDriver_drive_contract as _svx__example_driver_pkg_BaseDriver_drive_contract
@@ -43,6 +44,7 @@ class BaseDriver(SVMirror):
         from svx.inheritance import _create_sv_with_direct_mirror as _create_sv_with_direct_mirror
         _create_sv_with_direct_mirror(self, 'sv://example_driver_pkg/BaseDriver', encode_constructor('sv://example_driver_pkg/BaseDriver', {}), {})
 
+    @_svx__checked_call_gateway('sv://example_driver_pkg/BaseDriver#drive')
     def drive(self):
         return invoke_sv(self._svx_remote_object_id, 'sv://example_driver_pkg/BaseDriver#drive', {})
 _register_source_mirror_implementation('sv://example_driver_pkg/BaseDriver', BaseDriver)

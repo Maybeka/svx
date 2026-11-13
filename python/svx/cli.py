@@ -653,6 +653,7 @@ def _generate_inheritance(args: argparse.Namespace, out: TextIO, consumed: dict,
                 raise SVXInheritanceError(f"generated output paths conflict: {path} and {parent}")
     protected_inputs = {*consumed, *getattr(args, '_generation_imports', {}),
                         sv_dir() / 'svx_accessors.svh', sv_dir() / 'svx_inheritance.sv',
+                        sv_dir() / 'svx_ref_service.sv',
                         *getattr(args, '_discovery_sources', ()),
                         Path(args.manifest).resolve(), *(() if direct else _sv_source_dependencies(args)),
                         *args._sv_build_configuration.inputs,
@@ -1011,7 +1012,7 @@ def _generation_inputs(args: argparse.Namespace, root: Path, certified_sources=N
         "manifest": file_record(Path(args.manifest).resolve()),
         "sv_sources": [relative(path) for path in source_paths],
         "sv_dependencies": [file_record(path) for path in sorted(dependencies)],
-        "svx_support": [file_record(sv_dir() / name) for name in ('svx_accessors.svh', 'svx_inheritance.sv')],
+        "svx_support": [file_record(sv_dir() / name) for name in ('svx_accessors.svh', 'svx_inheritance.sv', 'svx_ref_service.sv')],
         "sv_predefines": dict(sorted(macro_config["sv_predefines"].items())),
         "sv_undefines": sorted(set(macro_config["sv_undefines"])),
         "sv_include_dirs": [relative(Path(path).resolve()) for path in macro_config["sv_include_dirs"]],
@@ -1243,7 +1244,17 @@ def _fresh_declaration_entries(names, source_paths=(), *, all_sources=False,
         builtins.__import__ = audited_import
         importlib.import_module = audited_import_module
     try:
-        yield consumed
+        import svtypes
+
+        def observe_checked_source(filename, source):
+            consumed.setdefault(Path(filename).resolve(), set()).add(
+                hashlib.sha256(source).hexdigest())
+
+        # The checked loader precedes the ordinary filesystem finder. Observe
+        # its original bytes without replacing its carrier checks or bytecode.
+        observer = getattr(svtypes, 'observe_module_sources', None)
+        with observer(observe_checked_source) if observer is not None else nullcontext():
+            yield consumed
     finally:
         if cached_sources is not None:
             builtins.__import__ = original_import

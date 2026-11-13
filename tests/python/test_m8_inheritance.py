@@ -94,6 +94,8 @@ def test_generated_python_bridge_preserves_collision_parameter_names(monkeypatch
              "invoke_sv_static", "svx_invoke_sv_static")
     parameters = tuple(replace(original.parameters[0], name=name) for name in names)
     method = replace(original, parameters=parameters, is_static=static)
+    monkeypatch.setattr(inheritance, "_method_contracts", dict(inheritance._method_contracts))
+    register_contract({method.canonical_id: inheritance._contract_data(method)})
     calls = []
 
     def invoke(target, method_id, values):
@@ -103,7 +105,7 @@ def test_generated_python_bridge_preserves_collision_parameter_names(monkeypatch
     monkeypatch.setattr(inheritance, "invoke_sv", invoke)
     monkeypatch.setattr(inheritance, "invoke_sv_static", invoke)
     class_id = "sv://collision/Source"
-    source = "class Mirror:\n" + "\n".join(
+    source = inheritance._PYTHON_CHECKED_GATEWAY_IMPORT + "\nclass Mirror:\n" + "\n".join(
         inheritance._emit_python_bridge_method(method, class_id)
     )
     namespace = {"invoke_sv": invoke, "invoke_sv_static": invoke}
@@ -508,7 +510,7 @@ def test_manifest_rejects_cross_language_contract_errors():
 
     invalid = manifest_data()
     invalid["classes"][0]["methods"][0]["parameters"][0]["direction"] = "const"
-    with pytest.raises(SVXInheritanceError, match="must be input, output, or inout"):
+    with pytest.raises(SVXInheritanceError, match="must be input, output, inout, ref, or const ref"):
         parse_manifest(invalid)
 
     valid = manifest_data()
@@ -589,14 +591,14 @@ def test_sv_generation_implements_completion_time_copy_out():
 
 
 @pytest.mark.parametrize("direction", ["ref", "const ref"])
-def test_manifest_rejects_ref_parameters(direction):
+def test_manifest_retains_ref_parameter_direction(direction):
     data = manifest_data()
     method = data["classes"][0]["methods"][0]
     method["timing"] = "function"
     method["return_type"] = INT
     method["parameters"] = [{"name": "value", "direction": direction, "type": INT}]
-    with pytest.raises(SVXInheritanceError, match="ref and const ref are not supported"):
-        parse_manifest(data)
+    manifest = parse_manifest(data)
+    assert manifest.classes[0].methods[0].parameters[0].direction == direction
 
 
 def test_static_sv_member_uses_a_class_dispatcher_not_an_instance():
@@ -796,11 +798,11 @@ def test_invalid_specialization_type_reports_value_class_and_manifest_path(tmp_p
 def test_parameter_error_identifies_its_enclosing_method_and_class():
     data = manifest_data()
     method = data['classes'][0]['methods'][0]
-    method['parameters'] = [{'name': 'bad_argument', 'type': INT, 'direction': 'ref'}]
+    method['parameters'] = [{'name': 'bad_argument', 'type': INT, 'direction': 'reference'}]
     with pytest.raises(SVXInheritanceError) as caught:
         parse_manifest(data)
     message = str(caught.value)
-    assert 'ref and const ref are not supported' in message
+    assert 'must be input, output, inout, ref, or const ref' in message
     assert "parameter 'bad_argument'" in message
     assert f"method {method['name']!r}" in message
     assert "class 'tb_pkg::BaseDriver'" in message

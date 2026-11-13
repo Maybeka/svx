@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 from svx.inheritance import invoke_sv, register_contract, register_vif_view
+from svx.inheritance import _checked_sv_call_gateway as _svx__checked_call_gateway
 
 # --- SvTypes call contracts (private bridge metadata) ---
 from svx_support.svx_vif.example_bus_if.master import example_bus_if_master_read_contract as _svx__example_bus_if_master_read_contract
@@ -21,14 +22,17 @@ class Master:
         self._svx_remote_object_id = reference.object_number
 
     # Call function access to 'read' through virtual example_bus_if.master.
+    @_svx__checked_call_gateway('sv-vif://example_bus_if/master#read')
     def read(self):
         return invoke_sv(self._svx_remote_object_id, 'sv-vif://example_bus_if/master#read', {})
 
     # Call task access to 'write' through virtual example_bus_if.master.
+    @_svx__checked_call_gateway('sv-vif://example_bus_if/master#write')
     def write(self, value):
         return invoke_sv(self._svx_remote_object_id, 'sv-vif://example_bus_if/master#write', {'value': value})
 
     # Write access to 'data' through virtual example_bus_if.master.
+    @_svx__checked_call_gateway('sv-vif://example_bus_if/master#write_data')
     def write_data(self, value):
         return invoke_sv(self._svx_remote_object_id, 'sv-vif://example_bus_if/master#write_data', {'value': value})
 

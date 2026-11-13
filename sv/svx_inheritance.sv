@@ -16,9 +16,15 @@ endclass
 class svx_callback_contexts;
   static process procs[longint unsigned];
   static longint unsigned next_id = 1;
+  static longint unsigned inherited[process];
+  static int process_indices[process];
+  static bit ref_cancel_ready[process];
+  static process ref_cancel_owner[process];
+  static event ref_cancel_changed;
 
   static function longint unsigned current();
     process caller = process::self();
+    if (inherited.exists(caller)) return inherited[caller];
     foreach (procs[index]) begin
       if (procs[index] == caller) return index;
     end
@@ -34,6 +40,10 @@ endclass
 function automatic longint unsigned svx_inheritance_context_id(output int process_index);
   process caller = process::self();
   process_index = -1;
+  if (svx_callback_contexts::process_indices.exists(caller)) begin
+    process_index = svx_callback_contexts::process_indices[caller];
+    return svx_callback_contexts::current();
+  end
   foreach (svx_proc_man::procs[index]) begin
     if (svx_proc_man::procs[index] == caller) begin
       process_index = index;
@@ -43,6 +53,18 @@ function automatic longint unsigned svx_inheritance_context_id(output int proces
   return svx_callback_contexts::current();
 endfunction
 export "DPI-C" function svx_inheritance_context_id;
+
+function automatic void _svx__execution_enter(longint unsigned context_id, int index);
+  process worker = process::self();
+  svx_callback_contexts::inherited[worker] = context_id;
+  svx_callback_contexts::process_indices[worker] = index;
+endfunction
+
+function automatic void _svx__execution_leave();
+  process worker = process::self();
+  svx_callback_contexts::inherited.delete(worker);
+  svx_callback_contexts::process_indices.delete(worker);
+endfunction
 
 interface class svx_function_dispatchable;
   pure virtual function void _svx__sv_invoke_function(
@@ -378,6 +400,8 @@ function automatic bit svx_field_operation_unpack(
   return 1;
 endfunction
 
+`include "sv/svx_ref_service.sv"
+
 class svx_inheritance_registry;
   static svx_dispatchable objects[longint unsigned];
   static svx_static_dispatchable static_objects[string];
@@ -512,6 +536,93 @@ task automatic svx_create_object(
   end
 endtask
 
+import "DPI-C" context function int unsigned _svx__python_callback_depth(longint unsigned context_id);
+
+class _svx__invocation;
+  svx_dispatchable receiver;
+  svx_static_dispatchable static_receiver;
+  string method_id;
+  chandle request;
+  bit ok;
+  chandle response;
+  string error;
+
+  virtual task execute();
+    if (receiver != null)
+      receiver._svx__sv_invoke(method_id, request, ok, response, error);
+    else
+      static_receiver._svx__sv_invoke_static(method_id, request, ok, response, error);
+  endtask
+
+  task run();
+    process worker, monitor, cancellation;
+    bit finished, cancelled;
+    int index;
+    int unsigned callback_depth;
+    longint unsigned context_id;
+    _svx__process_chain ancestry;
+    ancestry = _svx__execution_ownership::capture();
+    context_id = svx_inheritance_context_id(index);
+    callback_depth = _svx__python_callback_depth(context_id);
+    // Only the internal SV execution is supervised. The calling Python stack
+    // remains outside this fork and receives an ordinary cancellation result.
+    fork
+      begin
+        fork
+          begin
+            worker = process::self();
+            _svx__execution_ownership::parents[worker] = ancestry;
+            svx_callback_contexts::inherited[worker] = context_id;
+            svx_callback_contexts::process_indices[worker] = index;
+            execute();
+            finished = 1;
+          end
+          begin
+            monitor = process::self();
+            wait (worker != null);
+            worker.await();
+            if (!finished) cancelled = 1;
+          end
+          begin
+            cancellation = process::self();
+            wait (worker != null);
+            if (index >= 0) svx_proc_man::wait_for_cancel(index);
+            else wait (0);
+            cancelled = 1;
+            // Independent Ref evaluators can unwind before their native SV
+            // activation is killed. Legacy DPI Python stacks still wait below.
+            _svx__ref_service_context::_svx__close_frames(worker);
+            // Only an inner Python callback needs time to unwind its evaluator.
+            // A pure SV wait has no Python stack inside the supervised worker.
+            while (_svx__python_callback_depth(context_id) > callback_depth &&
+                   !svx_callback_contexts::ref_cancel_ready.exists(worker))
+              @(svx_callback_contexts::ref_cancel_changed);
+          end
+        join_any
+        if (cancelled) disable fork;
+        else begin
+          if (monitor != null) monitor.kill();
+          if (cancellation != null) cancellation.kill();
+        end
+      end
+    join
+    if (cancelled) begin
+      _svx__ref_service_endpoint::_svx__cancel_scope(worker);
+      _svx__ref_service_context::_svx__cancel_scope(worker);
+    end
+    svx_callback_contexts::inherited.delete(worker);
+    _svx__execution_ownership::parents.delete(worker);
+    svx_callback_contexts::process_indices.delete(worker);
+    svx_callback_contexts::ref_cancel_ready.delete(worker);
+    if (cancelled) begin
+      if (response != null) svx_payload_destroy(response);
+      response = null;
+      ok = 0;
+      error = "SVX1|cancelled|0||SV execution cancelled";
+    end
+  endtask
+endclass
+
 task automatic svx_invoke_object(
   longint unsigned object_id,
   string method_id,
@@ -520,6 +631,7 @@ task automatic svx_invoke_object(
   output chandle response,
   output string error
 );
+  _svx__invocation call_scope;
   response = null;
   if (!svx_inheritance_registry::objects.exists(object_id)) begin
     ok = 0;
@@ -527,9 +639,12 @@ task automatic svx_invoke_object(
                       object_id, method_id, object_id);
     return;
   end
-  svx_inheritance_registry::objects[object_id]._svx__sv_invoke(
-    method_id, request, ok, response, error
-  );
+  call_scope = new();
+  call_scope.receiver = svx_inheritance_registry::objects[object_id];
+  call_scope.method_id = method_id;
+  call_scope.request = request;
+  call_scope.run();
+  ok = call_scope.ok; response = call_scope.response; error = call_scope.error;
   if (!ok && error.substr(0, 4) != "SVX1|") begin
     error = $sformatf("SVX1|dispatch_failed|%0d|%s|%s",
                       object_id, method_id, error);
@@ -564,6 +679,7 @@ task automatic svx_invoke_static(
   output chandle response,
   output string error
 );
+  _svx__invocation call_scope;
   response = null;
   if (!svx_inheritance_registry::static_objects.exists(class_id)) begin
     ok = 0;
@@ -571,9 +687,12 @@ task automatic svx_invoke_static(
              "|no SVX static dispatcher registered for ", class_id};
     return;
   end
-  svx_inheritance_registry::static_objects[class_id]._svx__sv_invoke_static(
-    method_id, request, ok, response, error
-  );
+  call_scope = new();
+  call_scope.static_receiver = svx_inheritance_registry::static_objects[class_id];
+  call_scope.method_id = method_id;
+  call_scope.request = request;
+  call_scope.run();
+  ok = call_scope.ok; response = call_scope.response; error = call_scope.error;
   if (!ok && error.substr(0, 4) != "SVX1|") begin
     error = $sformatf("SVX1|dispatch_failed|0|%s|%s", method_id, error);
   end
@@ -645,6 +764,221 @@ import "DPI-C" context function chandle svx_inheritance_call_python_function(
 
 import "DPI-C" context task svx_inheritance_shutdown();
 
+import "DPI-C" context function longint unsigned svx_ref_begin(
+  input longint unsigned object_id, input string method_id,
+  input chandle request, input bit function_context,
+  output bit ok, output string error
+);
+
+
+import "DPI-C" context function chandle svx_ref_step(
+  input longint unsigned identity, input chandle reply,
+  output bit done, output string slot, output bit ok, output string error
+);
+
+import "DPI-C" context function void svx_ref_close(
+  input longint unsigned identity, output bit ok, output string error
+);
+
+import "DPI-C" context svx_ref_step_task = task _svx__ref_step_native(
+  input longint unsigned identity, input chandle reply,
+  output bit done, output string slot, output bit ok, output chandle response,
+  output string error
+);
+
+task automatic svx_ref_step_task(
+  input longint unsigned identity, input chandle reply,
+  output bit done, output string slot, output bit ok, output chandle response,
+  output string error
+);
+  _svx__execution_job request;
+  forever begin
+    if (_svx__ref_service_context::_svx__frame_is_closing(identity)) begin
+      if (reply != null) svx_payload_destroy(reply);
+      done = 0; slot = ""; ok = 0; response = null;
+      error = "SVX_REF_CANCELLED";
+      return;
+    end
+    _svx__ref_step_native(identity, reply, done, slot, ok, response, error);
+    reply = null;
+    if (!ok || done || slot != "_svx__native") return;
+    if (response != null) svx_payload_destroy(response);
+    response = null;
+    request = new(null, identity);
+    _svx__execution::submit(request);
+    wait (request.done);
+    if (!request.ok) begin
+      ok = 0;
+      error = request.error;
+      return;
+    end
+  end
+endtask
+
+// Python has unwound. Park this internal SV invocation until its supervisor
+// stops the scope; leave the calling Python stack outside that scope intact.
+task automatic _svx__ref_cancel_call();
+  process caller = process::self();
+  process owner;
+  if (!svx_callback_contexts::inherited.exists(caller))
+    $fatal(2, "SVX Ref cancellation requires an active SV invocation scope");
+  owner = svx_callback_contexts::ref_cancel_owner.exists(caller)
+          ? svx_callback_contexts::ref_cancel_owner[caller] : caller;
+  svx_callback_contexts::ref_cancel_ready[owner] = 1;
+  -> svx_callback_contexts::ref_cancel_changed;
+  wait (0);
+endtask
+
+// Ref-free continuation shared by ordinary synchronous task callbacks. Typed
+// field providers retain each lvalue while a joined continuation services Python.
+class _svx__ref_task_pump;
+  static task run(input _svx__ref_task_state state);
+    bit closed_ok;
+    string closed_error;
+    _svx__loop(state);
+    state.leases._svx__drain(closed_ok, closed_error);
+    if (!closed_ok && state.ok) begin
+      state.ok = 0;
+      state.error = closed_error;
+    end
+  endtask
+
+  static function bit _svx__resolve_field(input string slot,
+      output _svx__ref_field_owner provider, output string field_id, output string error);
+    longint unsigned object_id;
+    svx_dispatchable receiver;
+    if ($sscanf(slot, "_svx__field:%d:%s", object_id, field_id) != 2 || object_id == 0 ||
+        slot != $sformatf("_svx__field:%0d:%s", object_id, field_id)) begin
+      error = {"invalid native field borrow identity: ", slot};
+      return 0;
+    end
+    if (!svx_inheritance_registry::objects.exists(object_id)) begin
+      error = $sformatf("SVX field %s on object %0d: object is not registered", field_id, object_id);
+      return 0;
+    end
+    receiver = svx_inheritance_registry::objects[object_id];
+    if (!$cast(provider, receiver)) begin
+      error = $sformatf("SVX field %s on object %0d: native capture provider is unavailable; regenerate the bridge", field_id, object_id);
+      return 0;
+    end
+    return 1;
+  endfunction
+
+  local static task _svx__capture_field(input _svx__ref_task_state state,
+                                       input svx_field_operation operation);
+    string field_id;
+    _svx__ref_field_owner provider;
+    _svx__ref_service_endpoint endpoint;
+    _svx__ref_service_context continuation;
+    state.ok = _svx__resolve_field(state.slot, provider, field_id, state.error);
+    if (!state.ok) return;
+    endpoint = new();
+    continuation = new();
+    fork
+      begin
+        longint unsigned identity;
+        continuation._svx__enter();
+        endpoint._svx__wait_active(state.ok, state.error);
+        if (state.ok) begin
+          identity = state.leases._svx__register(endpoint);
+          state.reply = state.leases._svx__token_payload(identity);
+          run(state);
+        end else begin
+          state.error = $sformatf("SVX field %s: %s", state.slot, state.error);
+        end
+        continuation._svx__leave();
+      end
+    join_none
+    provider._svx__capture_field(field_id, operation, endpoint, state.leases);
+    wait fork;
+  endtask
+
+  local static task _svx__loop(input _svx__ref_task_state state);
+    byte unsigned bytes[$];
+    svx_field_operation operation;
+    longint unsigned identity;
+    _svx__ref_service_endpoint endpoint;
+    string lease_error;
+    forever begin
+      svx_ref_step_task(state.frame, state.reply, state.done, state.slot,
+                        state.ok, state.response, state.error);
+      state.reply = null;
+      if (!state.ok && state.error == "SVX_REF_CANCELLED") _svx__ref_cancel_call();
+      if (!state.ok || state.done) return;
+      svx_payload_to_byte_queue(state.response, bytes);
+      svx_payload_destroy(state.response);
+      state.response = null;
+      if (!svx_field_operation_unpack(bytes, operation, state.error)) begin
+        state.ok = 0;
+        return;
+      end
+      if (state.leases._svx__resolve(state.slot, identity, endpoint, lease_error)) begin
+        if (operation.code == 8) begin
+          state.leases._svx__release(identity, state.ok, state.error);
+          bytes.delete();
+          state.reply = svx_payload_from_byte_queue(bytes, "svx-ref-control", "", "");
+        end else begin
+          if (operation.code == 9)
+            _svx__ref_invoke_lease(endpoint, operation, state.ok, state.reply, state.error);
+          else endpoint._svx__call(operation, state.ok, state.reply, state.error);
+        end
+      end else if (state.slot.len() >= 12 && state.slot.substr(0, 11) == "_svx__field:") begin
+        if (operation.code != 7) begin
+          state.ok = 0;
+          state.error = "native field capture requires a borrow operation";
+        end else begin
+          _svx__capture_field(state, operation);
+        end
+        return;
+      end else begin
+        state.ok = 0;
+        state.error = {"unknown or released Ref field/lease: ", state.slot};
+      end
+      if (!state.ok) return;
+    end
+  endtask
+endclass
+
+// Reuse ordinary invocation supervision and the ref-free field pump for
+// svx_start exports; the native runtime retains its readiness/error policy.
+class _svx__export_invocation extends _svx__invocation;
+  _svx__ref_task_state state = new();
+
+  virtual task execute();
+    state.frame = svx_ref_begin(0, {"_svx__export:", method_id}, null, 0,
+                                state.ok, state.error);
+    if (state.ok) begin
+      _svx__ref_service_context::_svx__watch_frame(state.frame);
+      _svx__ref_task_pump::run(state);
+      _svx__ref_service_context::_svx__unwatch_frame(state.frame);
+    end
+    ok = state.ok;
+    error = state.error;
+  endtask
+endclass
+
+task automatic _svx__run_export(input string export_name, output bit ok,
+                                output string error);
+  _svx__export_invocation call_scope = new();
+  bit cleanup_ok;
+  string cleanup_error;
+  _svx__execution::reap_orphans();
+  call_scope.method_id = export_name;
+  call_scope.run();
+  ok = call_scope.ok;
+  error = call_scope.error;
+  // The supervisor may have stopped execute() before its normal return.
+  // This outer scope still owns every frame and payload in that case.
+  if (call_scope.state.frame != 0) begin
+    svx_ref_close(call_scope.state.frame, cleanup_ok, cleanup_error);
+    if (!cleanup_ok && ok) begin ok = 0; error = cleanup_error; end
+  end
+  call_scope.state.leases._svx__drain(cleanup_ok, cleanup_error);
+  if (!cleanup_ok && ok) begin ok = 0; error = cleanup_error; end
+  if (call_scope.state.reply != null) svx_payload_destroy(call_scope.state.reply);
+  if (call_scope.state.response != null) svx_payload_destroy(call_scope.state.response);
+endtask
+
 import "DPI-C" context task svx_inheritance_release_python(
   longint unsigned object_id,
   output bit ok,
@@ -701,6 +1035,7 @@ endfunction
 
 task automatic svx_shutdown();
   svx_proc_man::shutdown();
+  _svx__execution::shutdown();
   svx_inheritance_registry::clear();
   svx_external_handle_registry::clear();
   svx_callback_contexts::procs.delete();
@@ -785,5 +1120,118 @@ export "DPI-C" task svx_release_object;
 export "DPI-C" function svx_release_object_function;
 export "DPI-C" task svx_create_object;
 export "DPI-C" task svx_publish_object;
+
+function automatic svx_dispatchable _svx__ref_lookup_receiver(
+  input string method_id, input bit [63:0] receiver_id, output string error
+);
+  svx_dispatchable target;
+  string owner_id;
+  int delimiter = -1;
+  error = "";
+  if (receiver_id != 0) begin
+    if (!svx_inheritance_registry::objects.exists(receiver_id)) begin
+      error = $sformatf("%s: unknown native Ref receiver %0d", method_id, receiver_id); return null;
+    end
+    return svx_inheritance_registry::objects[receiver_id];
+  end
+  for (int i = method_id.len() - 1; i >= 0; i--) if (method_id.getc(i) == 8'h23) begin
+    delimiter = i; break;
+  end
+  if (delimiter < 1) begin
+    error = {method_id, ": static Ref method has no owner separator"}; return null;
+  end
+  owner_id = method_id.substr(0, delimiter - 1);
+  if (!svx_inheritance_registry::static_objects.exists(owner_id)) begin
+    error = {method_id, ": no registered static Ref dispatcher for ", owner_id}; return null;
+  end
+  if (!$cast(target, svx_inheritance_registry::static_objects[owner_id])) begin
+    error = {method_id, ": static dispatcher has no native Ref entry"}; return null;
+  end
+  return target;
+endfunction
+
+function automatic void _svx__ref_decode_call(
+  input svx_field_operation operation, output _svx__ref_native_call invocation,
+  output bit ok, output string error
+);
+  string method_id;
+  bit [63:0] receiver_id;
+  int offset = 0;
+  int held_index = -1;
+  longint ref_ids[$];
+  bit has_fields;
+  bit has_roots;
+  bit [63:0] field_owners[$];
+  string field_ids[$];
+  _svx__ref_path_bytes field_path_bytes[$];
+  svx_dispatchable target;
+  ok = 0; invocation = null; error = "native Ref invocation requires a payload";
+  if (!operation.has_payload) return;
+  svtypes_pkg::string_packer::unpack(method_id, operation.payload, offset);
+  svtypes_pkg::bit_packer#(bit [63:0])::unpack(receiver_id, operation.payload, offset);
+  if (offset > operation.payload.size()) begin
+    error = {method_id, ": truncated native Ref lease request"}; return;
+  end
+  if (!_svx__ref_native_calls::factories.exists(method_id)) begin
+    error = {method_id, ": no generated captured-slot Ref entry"}; return;
+  end
+  target = _svx__ref_lookup_receiver(method_id, receiver_id, error);
+  if (target == null) return;
+  svtypes_pkg::queue_packer#(longint, svtypes_pkg::longint_packer)::unpack(ref_ids, operation.payload, offset);
+  if (offset > operation.payload.size()) begin
+    error = {method_id, ": truncated captured/local Ref selectors"}; return;
+  end
+  foreach (ref_ids[i]) begin
+    if (ref_ids[i] == -1) has_fields = 1;
+    else if (ref_ids[i] < -1) has_roots = 1;
+  end
+  if (has_fields || has_roots) begin
+    svtypes_pkg::queue_packer#(bit [63:0], svtypes_pkg::bit_packer#(bit [63:0]))::unpack(field_owners, operation.payload, offset);
+    svtypes_pkg::queue_packer#(string, svtypes_pkg::string_packer)::unpack(field_ids, operation.payload, offset);
+    svtypes_pkg::queue_packer#(_svx__ref_path_bytes, svtypes_pkg::queue_packer#(bit [7:0], svtypes_pkg::bit_packer#(bit [7:0])))::unpack(field_path_bytes, operation.payload, offset);
+    if (offset > operation.payload.size() || field_owners.size() != ref_ids.size() || field_ids.size() != ref_ids.size() || field_path_bytes.size() != ref_ids.size()) begin
+      error = {method_id, ": invalid native field Ref selectors"}; return;
+    end
+  end
+  foreach (ref_ids[i]) if (ref_ids[i] == 0) begin held_index = i; break; end
+  if (held_index < 0) held_index = 0;
+  invocation = _svx__ref_native_calls::factories[method_id].create(target, held_index);
+  if (invocation == null) begin
+    error = {method_id, ": invalid captured Ref argument position"}; return;
+  end
+  invocation.ref_ids = ref_ids;
+  invocation.has_fields = has_fields;
+  invocation.field_owners = field_owners;
+  invocation.field_ids = field_ids;
+  if (has_fields || has_roots) foreach (ref_ids[i]) begin
+    svx_field_operation path;
+    byte unsigned bytes[$];
+    if (ref_ids[i] < 0) begin
+      for (int j = 0; j < field_path_bytes[i].size(); j++) bytes.push_back(field_path_bytes[i][j]);
+      if (!svx_field_operation_unpack(bytes, path, error)) begin
+        error = {method_id, ": invalid native field Ref path: ", error}; return;
+      end
+      if (path.code != 0 || path.has_payload) begin
+        error = {method_id, ": native field Ref path must not contain a value operation"}; return;
+      end
+    end else path = new();
+    invocation.field_paths.push_back(path);
+  end
+  for (int i = offset; i < operation.payload.size(); i++) invocation.request.push_back(operation.payload[i]);
+  ok = 1; error = "";
+endfunction
+
+`include "sv/svx_ref_slots.sv"
+
+task automatic _svx__ref_invoke_lease(
+  input _svx__ref_service_endpoint endpoint, input svx_field_operation operation,
+  output bit ok, output chandle response, output string error
+);
+  _svx__ref_native_call invocation;
+  response = null;
+  _svx__ref_decode_call(operation, invocation, ok, error);
+  if (!ok) return;
+  endpoint._svx__call(operation, ok, response, error, invocation);
+endtask
 
 `endif

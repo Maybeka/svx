@@ -32,11 +32,13 @@ from .process import ProcessGroup, ProcessStatus
 from .test_runner import test
 from .inheritance import close_instance, validate_generated_contracts
 from .object_handoff import publish_object
+from .ref_policy import enable_dynamic_element_refs
 from .declarations import (
     Function,
     Inout,
     Input,
     Output,
+    Ref,
     SVMirror,
     Task,
     inheritance_class,
@@ -75,6 +77,7 @@ __all__ = [
     "SignalSubscription",
     "SVMirror",
     "Output",
+    "Ref",
     "Task",
     "RuntimeState",
     "SimulatorInfo",
@@ -92,6 +95,7 @@ __all__ = [
     "declare_signal",
     "display",
     "export",
+    "enable_dynamic_element_refs",
     "fork_join",
     "fork_join_any",
     "fork_join_none",

@@ -37,7 +37,7 @@ def _framework():
             if len(records) == count:
                 raise OSError(f'framework code fingerprint is unavailable: {directory}')
     from .cli import sv_dir
-    for name in ('svx_accessors.svh', 'svx_inheritance.sv'):
+    for name in ('svx_accessors.svh', 'svx_inheritance.sv', 'svx_ref_service.sv'):
         support = sv_dir() / name
         records.append((str(support.resolve()), file_digest(support)))
     return _digest({'python': sys.version, 'platform': platform.platform(), 'files': records,

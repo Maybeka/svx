@@ -22,11 +22,19 @@ def test_source_distribution_includes_sv_headers_for_examples_and_tests():
             assert '*.c' in patterns
 
 
+def test_source_distribution_excludes_ignored_local_example_outputs():
+    manifest = Path('MANIFEST.in').read_text()
+    for path in ('examples/sv_export/generated', 'examples/sv_scoped/generated',
+                 'examples/sv_scoped/generated-values'):
+        assert f'prune {path}\n' in manifest
+
+
 def test_public_version_matches_project_metadata():
     metadata = tomllib.loads(Path("pyproject.toml").read_text())
-    assert metadata["project"]["version"] == "1.0.0"
+    version = metadata["project"]["version"]
+    assert version == "1.1.0"
     assert svx.__version__ == metadata["project"]["version"]
-    assert metadata["project"]["dependencies"] == ["svtypes>=1.4.2,<2.0.0", "greenlet>=3.1,<4.0"]
+    assert metadata["project"]["dependencies"] == ["svtypes>=1.5.0,<2.0.0", "greenlet>=3.1,<4.0"]
     release_contract = Path("docs/RELEASE_1.0.0.md").read_text()
     assert "| SvTypes | `>=1.4.2,<2.0.0` |" in release_contract
     assert "-DSVX_ENABLE_SANITIZERS=ON" in release_contract
@@ -36,11 +44,14 @@ def test_public_version_matches_project_metadata():
     assert "RemoteRef(target_type_name)" in specification
     assert "RemoteRef(target_type_id)" not in requirements
     assert "RemoteRef(target_type_id)" not in specification
-    assert 'project(svx VERSION 1.0.0 LANGUAGES CXX)' in Path("CMakeLists.txt").read_text()
+    cmake = Path("CMakeLists.txt").read_text()
+    assert 'project(svx VERSION 1.1.0 LANGUAGES CXX)' in cmake
+    assert 'SVX_VERSION="${PROJECT_VERSION}"' in cmake
     assert "option(SVX_ENABLE_SANITIZERS" in Path("CMakeLists.txt").read_text()
-    assert '#define SVX_VERSION "1.0.0"' in Path(
+    assert f'#define SVX_VERSION "{version}"' in Path(
         "svx_runtime/include/svx/python_runtime.hpp"
     ).read_text()
+    assert f'SVX_SV_PRODUCT_VERSION = "{version}"' in Path('sv/svx_init.sv').read_text()
     installed_data = metadata["tool"]["setuptools"]["data-files"]
     assert "CMakeLists.txt" in installed_data["share/svx"]
     assert "svx_runtime/src/python_runtime.cpp" in installed_data[
@@ -81,6 +92,13 @@ def test_release_native_build_gates_require_full_signal_backend_and_python_abi()
     assert 'cannot satisfy these release gates' in gates
     assert 'python -m pytest --runxfail -q' in gates
     assert 'expected-failure marker is not release acceptance' in gates
+
+
+def test_native_build_resolves_interpreter_and_embedding_as_one_python():
+    cmake = Path('CMakeLists.txt').read_text()
+    assert cmake.count('find_package(Python3') == 1
+    assert ('find_package(Python3 REQUIRED COMPONENTS Interpreter '
+            'Development.Module Development.Embed)') in cmake
 
 
 def test_cli_finds_support_beside_target_install_without_overrides(monkeypatch, tmp_path):

@@ -193,8 +193,10 @@ def merge_callable_sources(manifest, sources):
     occupied = {item.name for item in (*manifest.classes, *manifest.value_types,
                                       *manifest.constants, *manifest.callables)}
     occupied.update(parameter.name for item in manifest.callables for parameter in item.method.parameters)
-    names = _sv_generated_names(occupied, ('_svx_register_package_contract', '_svx_invoke_package'))
+    names = _sv_generated_names(occupied, ('_svx_register_package_contract', '_svx_invoke_package',
+                                          '_svx__checked_call_gateway'))
     register, invoke = names['_svx_register_package_contract'], names['_svx_invoke_package']
+    gateway = names['_svx__checked_call_gateway']
     for owner in callable_owners(manifest):
         path = PurePosixPath('svx_mirror', owner.symbol + '.py')
         original = sources.get(path)
@@ -205,11 +207,12 @@ def merge_callable_sources(manifest, sources):
             original = _isolate_support_names(original, (method.name for method in owner.methods))
         lines = [original.rstrip(), '',
                  f'from svx.inheritance import register_contract as {register}',
-                 f'from svx.inheritance import invoke_sv_static as {invoke}', '',
+                 f'from svx.inheritance import invoke_sv_static as {invoke}',
+                 f'from svx.inheritance import _checked_sv_call_gateway as {gateway}', '',
                  *_register_contract_lines(owner.methods, function_name=register)]
         for method in owner.methods:
             signature = ', '.join(parameter.name for parameter in method.parameters)
-            lines.extend(['', f'def {method.name}({signature}):',
+            lines.extend(['', f'@{gateway}({method.canonical_id!r})', f'def {method.name}({signature}):',
                 f'    """Call native {owner.symbol}::{method.name} ({method.timing})."""',
                 f'    return {invoke}({owner.canonical_id!r}, {method.canonical_id!r}, {_request_values_repr(method)})'])
         sources[path] = '\n'.join(lines).rstrip() + '\n'

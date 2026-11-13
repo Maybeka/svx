@@ -207,6 +207,25 @@ def test_changed_framework_fingerprint_does_not_reuse_cache(project, monkeypatch
     assert 'framework changed' in run(args)
 
 
+def test_framework_fingerprint_tracks_ref_service_support(monkeypatch):
+    import svx.export_cache as cache
+    from svx.cli import sv_dir
+
+    support = sv_dir() / 'svx_ref_service.sv'
+    observed = []
+    revision = ['before']
+
+    def fingerprint(path):
+        observed.append(path)
+        return revision[0] if path == support else 'unchanged'
+
+    monkeypatch.setattr(cache, 'file_digest', fingerprint)
+    before = cache._framework()
+    assert support in observed
+    revision[0] = 'after'
+    assert cache._framework() != before
+
+
 def test_foreign_cache_path_is_never_overwritten(project):
     args, root = project
     run(args)

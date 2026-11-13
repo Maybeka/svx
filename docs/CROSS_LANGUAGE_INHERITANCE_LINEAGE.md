@@ -331,13 +331,23 @@ function result. Conversely, Python callers supply the same carriers to a
 generated Python-to-SV mirror and observe their updated `.value` after the
 call. Generated SvTypes request and response records stay private.
 
-Cross-language inheritance methods accept only `input`, `output`, and `inout`
-parameters. A manifest with `ref` or `const ref` is rejected during generation.
-`inout` is ordinary SvTypes copy-in/copy-out, not an SV lvalue alias. A member
-requiring SV ref semantics must remain wholly in user SystemVerilog. An
-application may instead define an explicit mutable protocol with SvTypes
-objects or getter/setter methods; that protocol is application-owned and is not
-an SVX ref facility.
+Ref integration accepts `ref` and `const ref` for generated callbacks and
+Python-to-SV calls. These formals use live SvTypes carriers, not
+copy-in/copy-out snapshots; read-only Ref does not deep-freeze a handle's referent.
+Task callbacks can retain selected container/member slots across waits and
+forward them to checked helpers. Function callbacks use function-only providers
+and cannot use timing operations. Local temporary slots use the public SvTypes
+scoped-storage interface; original SV slots retain their native identity.
+SV-backed dynamic-element Ref is disabled by default; explicit
+`svx.enable_dynamic_element_refs(assume_stable=True)` accepts responsibility for
+keeping all referenced paths stable across SV/Python execution. This is not
+automatic mutation detection. The reviewed 40-scenario matrix passes in both
+generation modes, covering both directions, aliases, fields, nested forwarding,
+parameter directions and cancellation. This does not qualify arbitrary combinations
+outside those declared layouts and lifetime rules. See the current
+[Ref contract and boundaries](SVX_API_REFERENCE.md#experimental-python-api) before using it.
+Ordinary `inout` remains copy-in/copy-out, not an SV lvalue alias. The earlier
+generation-wide Ref rejection is no longer the current SV-to-Python behavior.
 
 Users retain responsibility for choosing `task` versus `function` consistently
 with their implementation. SVX records the calling context; while executing a

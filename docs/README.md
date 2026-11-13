@@ -4,6 +4,7 @@
 
 | Need | Start here |
 |---|---|
+| Understand the design through a technical talk | [Keep the Clock. Change the Game. (中文)](SVX_TECHNICAL_TALK.zh-CN.md) |
 | Learn by doing | [Chinese Cookbook](SVX_COOKBOOK.zh-CN.md) or [its searchable website](site/README.md) |
 | Prepare a source checkout | [Running Examples](../examples/RUNNING_EXAMPLES.md) / [中文](../examples/RUNNING_EXAMPLES.zh-CN.md) |
 | Install a release | [Release installation](RELEASE_1.0.0.md#installation-model) |

@@ -14,6 +14,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import sys
 import tempfile
 from typing import Any, Callable, Iterable, Mapping
 from .export_timing import measured, phase
@@ -27,7 +28,7 @@ from .value_exports import ConstantExport, ValueExport, parse_constant_exports, 
 from .package_exports import (PackageCallable, callable_owners, parse_package_callables,
                               merge_callable_sources, emit_sv_package_callables)
 from .owner_records import _local_call_records
-from .generated_names import with_sv_names, name_for, readable, schema_label
+from .generated_names import with_sv_names, name_for, readable, schema_label, sv_name_scope
 
 
 SCHEMA_URI = "https://svx.dev/schema/inheritance-manifest/v2"
@@ -37,6 +38,8 @@ REQUIRED_RUNTIME_CAPABILITIES = SVTYPES_REQUIRED_CAPABILITIES
 _type_binding_cache = ContextVar('svx_manifest_type_bindings', default=None)
 _call_record_types = ContextVar('svx_call_record_generation', default=None)
 _python_contract_literals = ContextVar('svx_python_contract_literals', default=None)
+_field_readonly = ContextVar('svx_field_readonly_generation', default=False)
+_PYTHON_CHECKED_GATEWAY_IMPORT = 'from svx.inheritance import _checked_sv_call_gateway as _svx__checked_call_gateway'
 
 
 @contextmanager
@@ -145,6 +148,7 @@ class Parameter:
     handle: HandleBinding | None = None
     dpi_output_buffer: bool = False
     sv_default: str | None = None
+    ref_layout_json: str | None = None
 
 
 @dataclass(frozen=True)
@@ -158,6 +162,12 @@ class Method:
     virtual: bool
     pure_virtual: bool
     is_static: bool
+    ref_native_fields: tuple[tuple[str, Field], ...] = ()
+    ref_native_methods: tuple[Method, ...] = ()
+    ref_native_receiver: str | None = None
+    ref_receiver_id: str | None = None
+    ref_native_candidates: tuple[Method, ...] = ()
+    ref_capture_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -173,6 +183,7 @@ class Field:
     name: str
     type_binding: TypeBinding
     handle: HandleBinding | None = None
+    ref_layout_json: str | None = None
 
 
 @dataclass(frozen=True)
@@ -205,6 +216,10 @@ class ForeignClass:
     # are descriptions only; they never independently request code emission.
     base_lineage: tuple["ForeignClass", ...] = ()
     source_scope_json: str | None = dataclass_field(default=None, kw_only=True)
+    native_type: str | None = dataclass_field(default=None, kw_only=True)
+    ref_native_fields: tuple[tuple[str, Field], ...] = dataclass_field(default=(), kw_only=True, repr=False)
+    ref_native_targets: tuple[Method, ...] = dataclass_field(default=(), kw_only=True, repr=False)
+    ref_callback_sources: tuple[Method, ...] = dataclass_field(default=(), kw_only=True, repr=False)
 
     @property
     def source_scope(self):
@@ -725,20 +740,15 @@ def _handle_binding(value: Any, binding: TypeBinding, where: str) -> HandleBindi
 @_declaration_context("parameter")
 def _parse_parameter(value: Any, where: str) -> Parameter:
     raw = _object(value, where)
-    _reject_unknown(raw, {"name", "type", "direction", "handle", "dpi_output_buffer", "sv_default"}, where)
+    _reject_unknown(raw, {"name", "type", "direction", "handle", "dpi_output_buffer", "sv_default", "ref_layout"}, where)
     sv_default = raw.get('sv_default')
     if sv_default is not None and (not isinstance(sv_default, str) or not sv_default.strip()):
         raise _error(f'{where}.sv_default', 'must be a nonempty SV default expression')
     name = _identifier(_required_string(raw, "name", where), f"{where}.name")
     type_binding = _type_binding(raw.get("type"), f"{where}.type", allow_void=False)
     direction = raw.get("direction", "input")
-    if direction in {"ref", "const ref"}:
-        raise _error(
-            f"{where}.direction",
-            "ref and const ref are not supported across an SVX inheritance boundary; use input, output, or inout",
-        )
-    if direction not in {"input", "output", "inout"}:
-        raise _error(f"{where}.direction", "must be input, output, or inout")
+    if direction not in {"input", "output", "inout", "ref", "const ref"}:
+        raise _error(f"{where}.direction", "must be input, output, inout, ref, or const ref")
     assert type_binding is not None
     dpi_output_buffer = raw.get("dpi_output_buffer", False)
     if not isinstance(dpi_output_buffer, bool):
@@ -753,6 +763,14 @@ def _parse_parameter(value: Any, where: str) -> Parameter:
         if handle_raw is not None
         else None
     )
+    ref_layout_json = None
+    if 'ref_layout' in raw:
+        if direction not in {'ref', 'const ref'}:
+            raise _error(f'{where}.ref_layout', 'requires ref or const ref direction')
+        from .ref_layout import validate_ref_layout
+        layout = validate_ref_layout(raw['ref_layout'], _codec_from_spec(type_binding.runtime_spec()),
+                                     where=f'{where}.ref_layout')
+        ref_layout_json = json.dumps(layout, separators=(',', ':'), sort_keys=True)
     return Parameter(
         name=name,
         type_binding=type_binding,
@@ -760,18 +778,25 @@ def _parse_parameter(value: Any, where: str) -> Parameter:
         handle=handle,
         dpi_output_buffer=dpi_output_buffer,
         sv_default=sv_default,
+        ref_layout_json=ref_layout_json,
     )
 
 
 @_declaration_context("field")
 def _parse_field(value: Any, where: str) -> Field:
     raw = _object(value, where)
-    _reject_unknown(raw, {"name", "type", "handle"}, where)
+    _reject_unknown(raw, {"name", "type", "handle", "ref_layout"}, where)
     name = _identifier(_required_string(raw, "name", where), f"{where}.name")
     type_binding = _type_binding(raw.get("type"), f"{where}.type", allow_void=False)
     assert type_binding is not None
     handle = _handle_binding(raw["handle"], type_binding, f"{where}.handle") if "handle" in raw else None
-    return Field(name, type_binding, handle)
+    ref_layout_json = None
+    if 'ref_layout' in raw:
+        from .ref_layout import validate_ref_layout
+        layout = validate_ref_layout(raw['ref_layout'], _codec_from_spec(type_binding.runtime_spec()),
+                                     where=f'{where}.ref_layout')
+        ref_layout_json = json.dumps(layout, separators=(',', ':'), sort_keys=True)
+    return Field(name, type_binding, handle, ref_layout_json)
 
 
 def _json_literal(value: Any, where: str) -> Any:
@@ -857,9 +882,11 @@ def _sv_specialization_value(value: Any, sv_type: str | None = None) -> str:
     return str(value)
 
 
-def _sv_class_reference(cls: ForeignClass) -> str:
+def _sv_class_reference(cls: ForeignClass, *, for_inheritance: bool = False) -> str:
     """Render the source class type, including only closed manifest arguments."""
 
+    if for_inheritance and cls.native_type is not None:
+        return cls.native_type
     if cls.specialization is None:
         # Generated mirror classes deliberately retain the source simple name
         # in a different package.  Always qualify the source base so
@@ -998,6 +1025,7 @@ def _parse_class(value: Any, where: str, *, lineage_member: bool = False) -> For
         "specialization",
         "fields",
         "source_scope",
+        "native_type",
     }
     if not lineage_member:
         allowed.add("base_lineage")
@@ -1042,6 +1070,12 @@ def _parse_class(value: Any, where: str, *, lineage_member: bool = False) -> For
             raise _error(f'{where}.canonical_id', f'must be {expected!r} for this compilation-unit owner')
     else:
         _validate_symbol(language, symbol, f"{where}.symbol")
+    native_type = raw.get('native_type')
+    if native_type is not None:
+        if language != 'sv':
+            raise _error(f'{where}.native_type', 'is valid only for SystemVerilog classes')
+        native_type = _required_string(raw, 'native_type', where)
+        _check_sv_type(native_type, f'{where}.native_type')
     specialization_raw = raw.get("specialization")
     specialization = (
         _parse_specialization(specialization_raw, f"{where}.specialization", language)
@@ -1060,6 +1094,14 @@ def _parse_class(value: Any, where: str, *, lineage_member: bool = False) -> For
     if not isinstance(raw_fields, list):
         raise _error(f"{where}.fields", "must be a list")
     fields = tuple(_parse_field(item, f"{where}.fields[{index}]") for index, item in enumerate(raw_fields))
+    if language == 'sv' and fields:
+        native_fields = tuple((canonical_id + '.' + field.name, field) for field in fields)
+        methods = tuple(replace(method, ref_native_fields=native_fields)
+                        if any(p.direction in {'ref', 'const ref'} for p in method.parameters)
+                        else method for method in methods)
+    if language == 'sv':
+        from .ref_roots import bind_native_methods
+        methods = bind_native_methods(methods)
     field_names = [field.name for field in fields]
     if len(field_names) != len(set(field_names)):
         raise _error(f"{where}.fields", "contains duplicate field names")
@@ -1091,6 +1133,7 @@ def _parse_class(value: Any, where: str, *, lineage_member: bool = False) -> For
         fields,
         base_lineage,
         source_scope_json=json.dumps(scope, sort_keys=True) if scope is not None else None,
+        native_type=native_type,
     )
 
 
@@ -1248,7 +1291,10 @@ def parse_manifest(data: Any, *, source_path: Path | None = None) -> Manifest:
         constants,
         callables,
     )
-    _manifest_lineage_contexts(manifest)
+    contexts = _manifest_lineage_contexts(manifest)
+    from .ref_roots import bind_lineage_methods, bind_receiver_ids
+    manifest = bind_lineage_methods(manifest, contexts)
+    manifest = bind_receiver_ids(manifest)
     if provenance is not None:
         validate_discovery_provenance(raw, source_path)
     return manifest
@@ -1654,6 +1700,7 @@ def _emit_python_bridge_method(method: Method, class_id: str | None = None, *, l
     lines = [""]
     if static:
         lines.append("    @staticmethod")
+    lines.append(f'    @_svx__checked_call_gateway({method.canonical_id!r})')
     lines.append(f"    def {method.name}({signature}):")
     if local_import or alias != bridge:
         lines.append(f"        from svx.inheritance import {bridge} as {alias}")
@@ -1755,6 +1802,20 @@ def _nested_external_targets(binding):
     return tuple(dict.fromkeys(targets))
 
 
+def _has_sv_task_borrow_layout(method: Method) -> bool:
+    refs = tuple(p for p in method.parameters if p.direction in {'ref', 'const ref'})
+    return method.timing == 'task' and bool(refs) and all(p.ref_layout_json is not None for p in refs)
+
+
+def _has_sv_function_borrow_layout(method: Method) -> bool:
+    refs = tuple(p for p in method.parameters if p.direction in {'ref', 'const ref'})
+    if method.timing != 'function' or any(p.ref_layout_json is None for p in refs):
+        return False
+    from .ref_layout import has_moving_elements
+    return method.ref_capture_id is not None or any(
+        has_moving_elements(_codec_from_spec(p.type_binding.runtime_spec())) for p in refs)
+
+
 def _contract_data(method: Method) -> dict[str, Any]:
     """Return the runtime contract with a stable, readable field order."""
 
@@ -1769,7 +1830,7 @@ def _contract_data(method: Method) -> dict[str, Any]:
     external_targets = tuple(dict.fromkeys((*external_targets, *(
         target for binding in (*(parameter.type_binding for parameter in method.parameters), method.return_type)
         if binding is not None for target in _nested_external_targets(binding)))))
-    return {
+    result = {
         "timing": method.timing,
         "parameters": tuple(
             (parameter.name, parameter.direction, parameter.type_binding.runtime_spec())
@@ -1789,13 +1850,42 @@ def _contract_data(method: Method) -> dict[str, Any]:
         ),
         "external_targets": external_targets,
     }
+    if _has_sv_task_borrow_layout(method):
+        result['ref_task_borrows'] = True
+    if _has_sv_function_borrow_layout(method):
+        result['ref_function_borrows'] = True
+    from .ref_roots import supports_root_call, has_native_self, fixed_member_actuals, receiver_capability
+    from .ref_leases import supports_lease_call
+    if supports_root_call(method):
+        result['ref_root_calls'] = True
+        if receiver_capability(method):
+            result['ref_receiver_calls'] = True
+        if supports_lease_call(method):
+            result['ref_lease_calls'] = True
+        if not has_native_self(method):
+            result['ref_root_self'] = False
+        if method.ref_native_fields:
+            result['ref_native_fields'] = tuple(identity for identity, _ in method.ref_native_fields)
+        if method.ref_native_methods:
+            result['ref_native_methods'] = tuple(target.canonical_id for target in method.ref_native_methods)
+        paths = tuple(identity for identity, _, _ in fixed_member_actuals(method))
+        if paths:
+            result['ref_native_paths'] = paths
+    return result
 
 
-def _register_contract_lines(methods: tuple[Method, ...] | list[Method], *, function_name: str = "register_contract") -> list[str]:
+def _register_contract_lines(methods: tuple[Method, ...] | list[Method], *, function_name: str = "register_contract",
+                             callback_boundary: str | None = None) -> list[str]:
     """Format generated call contracts for review without changing their data."""
 
     from .python_literals import format_literal
-    data = {method.canonical_id: _contract_data(method) for method in methods}
+    if callback_boundary is not None:
+        methods = tuple(method for method in methods if any(
+            parameter.direction in {'ref', 'const ref'} for parameter in method.parameters))
+        if not methods:
+            return []
+    data = {(_callback_method_id(callback_boundary, method.canonical_id) if callback_boundary else method.canonical_id):
+            _contract_data(method) for method in methods}
     literals = _python_contract_literals.get()
     if literals is not None:
         token = f'_svx__contract_literal_{len(literals)}'
@@ -1975,12 +2065,15 @@ def _emit_python_root_sv_view(manifest: Manifest, source: ForeignClass, root: Fo
           if include_preamble else []),
         *(["from __future__ import annotations"] if include_preamble else []),
         f"from {root_module} import {(base_source or root).name} as {aliases['_RootCompanion']}",
+        _PYTHON_CHECKED_GATEWAY_IMPORT,
         f"from inspect import Signature as {aliases['_Signature']}, Parameter as {aliases['_Parameter']}",
         *(f"from svx.inheritance import {function} as {aliases[function]}"
           for function in ("_codec_from_spec", "register_contract", "register_constructor", "register_python_subclass")),
         f"from svx.declarations import _register_source_mirror_implementation as {aliases['_register_source_mirror_implementation']}",
         "",
         *_register_contract_lines(contracts, function_name=aliases["register_contract"]),
+        *_register_contract_lines(_effective_virtual_methods(source, tuple(lineage[:-1])),
+                                 function_name=aliases["register_contract"], callback_boundary=source.canonical_id),
         _constructor_registration(source, function_name=aliases["register_constructor"]),
         "",
         f"class {source.name}({aliases['_RootCompanion']}):",
@@ -2123,7 +2216,13 @@ def _effective_virtual_methods(source: ForeignClass, ancestors: tuple[ForeignCla
         for method in portion.methods:
             if not method.is_static and (method.virtual or method.name in slots):
                 slots[method.name] = method if method.virtual else replace(method, virtual=True)
-    return tuple(slots.values())
+    from .ref_roots import bind_callback_fields
+    return bind_callback_fields(tuple(slots.values()), (*ancestors, source))
+
+
+def _callback_method_id(boundary: str, method_id: str) -> str:
+    return _PYTHON_CALLBACK_METHOD_PREFIX + json.dumps(
+        {'boundary': boundary, 'method': method_id}, separators=(',', ':'))
 
 
 def _unbridged_sv_ancestors(ancestors: tuple[ForeignClass, ...]) -> tuple[ForeignClass, ...]:
@@ -2202,7 +2301,7 @@ def _emit_staged_sv_packages(
             if source.canonical_id == plan.root.canonical_id and source.language == 'python':
                 base_type = None
             elif source.language == 'sv':
-                base_type = _sv_class_reference(source)
+                base_type = _sv_class_reference(source, for_inheritance=True)
             else:
                 ancestor = next(item for item in reversed(plan.ancestors) if item.language == 'sv')
                 base_type = _projection_helper_package(ancestor, 'mirror') + '::' + ancestor.generated_name
@@ -2517,6 +2616,7 @@ def _emit_python_mirrors(manifest: Manifest, *, register_sv_subclasses: bool | f
             "from __future__ import annotations",
             "from svx import _native",
             "from svx.inheritance import bind_instance, encode_constructor, invoke_sv, invoke_sv_static, register_constructor, register_contract, register_python_subclass, unbind_instance",
+            _PYTHON_CHECKED_GATEWAY_IMPORT,
             "",
         ]
         for cls in sorted(classes, key=lambda item: item.name):
@@ -2659,6 +2759,7 @@ def _emit_python_mirrors(manifest: Manifest, *, register_sv_subclasses: bool | f
             "from svx import _native",
             "from svx.declarations import SVMirror, _register_source_mirror_implementation",
             "from svx.inheritance import bind_instance, encode_constructor, invoke_sv, invoke_sv_static, register_constructor, register_contract, register_python_subclass",
+            _PYTHON_CHECKED_GATEWAY_IMPORT,
             *(["from svx.inheritance import _register_python_static_source"] if python_static_sources else []),
             *(["from svx.inheritance import _codec_from_spec"]
               if any(portion.fields for source in sources
@@ -2683,6 +2784,8 @@ def _emit_python_mirrors(manifest: Manifest, *, register_sv_subclasses: bool | f
             physical_field_ids = {field.name: f'{portion.canonical_id}.{field.name}'
                                   for portion in field_portions for field in portion.fields}
             lines.extend(_register_contract_lines(tuple(method for portion in portions for method in portion.methods)))
+            lines.extend(_register_contract_lines(_effective_virtual_methods(source, tuple(field_portions[:-1])),
+                                                   callback_boundary=source.canonical_id))
             contracts = projected_python_contracts.get(source.canonical_id, {})
             lines.extend(_register_contract_lines([contracts[key] for key in sorted(contracts)]))
             parameters = source.constructor.parameters if source.constructor else ()
@@ -2803,6 +2906,7 @@ def _emit_python_mirrors(manifest: Manifest, *, register_sv_subclasses: bool | f
             "from __future__ import annotations",
             "from svx import _native",
             "from svx.inheritance import bind_instance, encode_constructor, invoke_sv, register_constructor, register_contract",
+            _PYTHON_CHECKED_GATEWAY_IMPORT,
             *(["from svx.inheritance import invoke_sv_static, _register_python_static_methods"]
               if any(method.is_static for cls in classes for method in cls.methods) else []),
             "",
@@ -2837,6 +2941,7 @@ def _emit_python_mirrors(manifest: Manifest, *, register_sv_subclasses: bool | f
                 lines.extend([f"class {cls.name}(_Foreign{cls.name}):", f"    \"\"\"Python view of an SV-derived {cls.symbol}.\"\"\"", f"    __svx_foreign_class_id__ = {cls.canonical_id!r}", "", f"    def __init__({signature}):", *imports, f"        {foreign}.__init__({owner}{', ' if names else ''}{names})", f"        {owner}._svx_remote_object_id = {native}.inheritance_create_sv({cls.canonical_id!r}, {encode}({cls.canonical_id!r}, {constructor_values}))", "        try:", f"            {bind}({owner}._svx_remote_object_id, {owner})", "        except BaseException:", f"            {native}.inheritance_close({owner}._svx_remote_object_id)", "            raise", "", "    def __svx_dispatch_foreign__(self, method_name: str, *args):", f"        return getattr(_Foreign{cls.name}, method_name)(self, *args)"])
             else:
                 lines.extend([f"class {cls.name}(_Foreign{cls.name}):", f"    \"\"\"Python view of an SV-derived {cls.symbol}.\"\"\"", f"    __svx_foreign_class_id__ = {cls.canonical_id!r}", "", "    def __init__(self, remote_object_id: int):", "        self._svx_remote_object_id = remote_object_id", "        bind_instance(remote_object_id, self)", "", "    def __svx_dispatch_foreign__(self, method_name: str, *args):", f"        return getattr(_Foreign{cls.name}, method_name)(self, *args)"])
+            lines.append(f"    __svx_foreign_python_class__ = _Foreign{cls.name}")
             for method in cls.methods:
                 lines.extend(_emit_python_bridge_method(method, cls.canonical_id))
             lines.append("")
@@ -2897,6 +3002,7 @@ def _emit_python_vif_views(manifest: Manifest) -> dict[PurePosixPath, str]:
             ),
             "from __future__ import annotations",
             "from svx.inheritance import invoke_sv, register_contract, register_vif_view",
+            _PYTHON_CHECKED_GATEWAY_IMPORT,
             "",
             *_register_contract_lines([operation.method for operation in binding.operations]),
             "",
@@ -2939,6 +3045,40 @@ def _emit_python_vif_views(manifest: Manifest) -> dict[PurePosixPath, str]:
     return emitted
 
 
+@lru_cache(maxsize=None)
+def _native_collection_parts(spelling: str, rank: int):
+    """Move syntax-tree unpacked dimensions behind a typedef's declarator."""
+    from pyslang.syntax import SyntaxTree
+
+    text = f'typedef {spelling} _svx__probe;'
+    # Non-integral element types cannot carry packed dimensions. Parse only the
+    # dimension positions with an equal-length placeholder; retain native text.
+    non_integral = re.match(r'^(string|real|shortreal)(?=\s|\[)', spelling)
+    probe = text
+    if non_integral is not None:
+        keyword = non_integral.group(0)
+        probe = text.replace(keyword, 'bit' + ' ' * (len(keyword) - 3), 1)
+    tree = SyntaxTree.fromText(probe)
+    if list(tree.diagnostics):
+        raise SVXInheritanceError(f'invalid native collection type {spelling!r}')
+    node = getattr(tree.root, 'type', None)
+    if node is None:
+        raise SVXInheritanceError(f'invalid native collection type {spelling!r}')
+    dimensions = tuple(getattr(node, 'dimensions', ()))
+    if not dimensions and str(node.kind) == 'SyntaxKind.NamedType':
+        name = node.name
+        while getattr(name, 'right', None) is not None:
+            name = name.right
+        dimensions = tuple(getattr(name, 'selectors', ()))
+    if not dimensions:
+        return None
+    # A named inner array hides some dimensions behind its source typedef.
+    unpacked = dimensions[-min(rank, len(dimensions)):]
+    start = node.getFirstToken().location.offset
+    end = unpacked[0].getFirstToken().location.offset
+    return text[start:end].strip(), ''.join(str(dimension).strip() for dimension in unpacked)
+
+
 def _sv_collection_typedef(binding: TypeBinding, *, codec=None) -> tuple[str, str] | None:
     if binding.svtypes_identity_json is not None:
         identity = json.loads(binding.svtypes_identity_json)
@@ -2952,13 +3092,28 @@ def _sv_collection_typedef(binding: TypeBinding, *, codec=None) -> tuple[str, st
         codec = _codec_from_spec(binding.runtime_spec())
     if not isinstance(codec, (svtypes.Array, svtypes.DynArray, svtypes.AssocArray)):
         return None
+    native_parts = None
     if binding.sv != svtypes.sv_type_expression(codec):
         from .value_exports import original_value_expression
         if (not binding.sv.rstrip().endswith(']')
                 or binding.sv != original_value_expression(binding.runtime_spec(), codec)):
-            return None  # Preserve an explicitly supplied whole-array source typedef.
-    name = name_for(('collection', binding.unified_type_name),
+            if not binding.sv.rstrip().endswith(']'):
+                return None  # Preserve an explicitly supplied whole-array source typedef.
+            rank, child = 0, codec
+            while isinstance(child, (svtypes.Array, svtypes.DynArray, svtypes.AssocArray)):
+                rank += 1
+                child = (child.value_codec if isinstance(child, svtypes.AssocArray) else
+                         svtypes.FieldDescriptor(child).resolve_path(svtypes.FieldPath().index(0)).codec)
+            native_parts = _native_collection_parts(binding.sv, rank)
+            if native_parts is None:
+                return None
+    identity = (('collection', binding.unified_type_name, binding.sv) if native_parts is not None
+                else ('collection', binding.unified_type_name))
+    name = name_for(identity,
                     lambda: 'array_' + schema_label(svtypes.schema_descriptor(codec).schema))
+    if native_parts is not None:
+        base, dimensions = native_parts
+        return name, f'typedef {base} {name}{dimensions};'
     return name, "typedef " + svtypes.sv_declaration(codec, name) + ";"
 
 
@@ -3580,6 +3735,450 @@ def _sv_generated_names(occupied: set[str], requested: Iterable[str]) -> dict[st
     return result
 
 
+def _ref_access_name(method: Method, parameter: Parameter) -> str:
+    return name_for(('ref_access_root', method.canonical_id, parameter.name),
+                    lambda: f'ref_{method.name}_{parameter.name}')
+
+
+def _emit_sv_ref_access(method: Method, parameter: Parameter) -> list[str]:
+    """Use the existing typed lvalue operations on a live ref formal."""
+    declaration = _sv_parameters(replace(method, parameters=(replace(parameter, name='value', sv_default=None),)))
+    return _emit_sv_ref_typed_access(
+        method, _ref_access_name(method, parameter), declaration,
+        _codec_from_spec(parameter.type_binding.runtime_spec()),
+        method.canonical_id + '.' + parameter.name,
+        readonly=parameter.direction == 'const ref', handle=parameter.handle)
+
+
+def _emit_sv_ref_typed_access(method, name, declaration, codec, field_id, *, readonly=False, handle=None,
+                             handle_node=...):
+    static = 'static ' if method.is_static else ''
+    lines = [f'    {static}function chandle {name}(',
+             f'      {declaration}, input svx_field_operation operation, output bit ok, output string error);',
+             '      chandle response;', '      byte unsigned bytes[$];',
+             '      int field_offset;', '      ok = 0;', '      error = "";']
+    if handle is not None:
+        token = _field_readonly.set(readonly)
+        try:
+            root = ((_handle_collection_shape(handle)[1] if handle.collection_binding is not None else None)
+                    if handle_node is ... else handle_node)
+            body = _emit_sv_deep_handle_field_access(
+                handle, codec, root, 'value', field_id)
+        finally:
+            _field_readonly.reset(token)
+        lines.extend('      ' + line for line in body)
+    else:
+        token = _field_readonly.set(readonly)
+        try:
+            body = _emit_sv_deep_field_access(codec, 'value', field_id)
+        finally:
+            _field_readonly.reset(token)
+        lines.extend('      ' + line for line in body)
+    lines.extend(['      return response;', '    endfunction', ''])
+    return lines
+
+
+def _emit_sv_ref_holder(method: Method, parameter: Parameter) -> list[str]:
+    """Retain a typed SV ref activation while reusing its ordinary access code."""
+    if method.timing != 'task':
+        raise SVXInheritanceError('a task Ref holder cannot implement a function callback')
+    if parameter.direction not in {'ref', 'const ref'}:
+        raise SVXInheritanceError('a task Ref holder requires an actual ref formal')
+    declaration = _sv_parameters(replace(method, parameters=(replace(parameter, name='value', sv_default=None),)))
+    return _emit_sv_ref_typed_holder(method, f'_svx__hold_{method.name}_{parameter.name}',
+                                     _ref_access_name(method, parameter), declaration)
+
+
+def _emit_sv_ref_typed_holder(method, name, access, declaration):
+    qualifier = 'static ' if method.is_static else ''
+    return [f'    {qualifier}task {name}(',
+            f'      {declaration}, input _svx__ref_service_endpoint _svx__endpoint);',
+            '      _svx__ref_service_request request;', '      bit stop;', '      bit ok;',
+            '      chandle response;', '      string error;',
+            '      _svx__endpoint._svx__activate();', '      forever begin',
+            '        _svx__endpoint._svx__next(request, stop);', '        if (stop) return;',
+            f'        response = {access}(value, request.operation, ok, error);',
+            '        _svx__endpoint._svx__complete(ok, response, error);',
+            '      end', '    endtask', '']
+
+
+@sv_name_scope()
+def _collect_sv_ref_native_layout(method: Method, parameter: Parameter, *, field_mode=False, emit_accessors=True):
+    """Share exact native declarations and path selection across callback kinds."""
+    import svtypes
+    from .ref_layout import validate_ref_layout
+
+    if parameter.direction not in {'ref', 'const ref'}:
+        raise SVXInheritanceError('native Ref acquisition requires a ref parameter')
+    if parameter.ref_layout_json is None:
+        raise SVXInheritanceError(f'{method.canonical_id}.{parameter.name}: native Ref layout is missing')
+    codec = _codec_from_spec(parameter.type_binding.runtime_spec())
+    layout = validate_ref_layout(json.loads(parameter.ref_layout_json), codec,
+                                 where=f'{method.canonical_id}.{parameter.name}.ref_layout')
+    handle_root = (_handle_collection_shape(parameter.handle)[1]
+                   if parameter.handle is not None and parameter.handle.collection_binding is not None else None)
+    helpers = []
+    nodes = {}
+
+    def visit(node, value, path=(), handle_node=handle_root):
+        label = '_'.join((parameter.name, *path))
+        access = (name_for(('ref_access_node', method.canonical_id, parameter.name, path),
+                           lambda: f'ref_{method.name}_{label}') if path else _ref_access_name(method, parameter))
+        holder = name_for(('ref_holder_node', method.canonical_id, parameter.name, path),
+                          lambda: f'hold_{method.name}_{label}')
+        rank, child = 0, value
+        while isinstance(child, (svtypes.Array, svtypes.DynArray, svtypes.AssocArray)):
+            rank += 1
+            child = (child.value_codec if isinstance(child, svtypes.AssocArray) else
+                     svtypes.FieldDescriptor(child).resolve_path(svtypes.FieldPath().index(0)).codec)
+        if parameter.handle is not None:
+            native = (_handle_nested_type(parameter.handle, f'native_{handle_node[0]}')
+                      if handle_node is not None else parameter.handle.sv_type)
+            dimensions = ''
+        else:
+            parts = _native_collection_parts(node['sv'], rank) if rank and node['sv'].rstrip().endswith(']') else None
+            native, dimensions = parts if parts is not None else (node['sv'], '')
+
+        def declare(variable, native=native, dimensions=dimensions):
+            return f'{parameter.direction} {native} {variable}{dimensions}'
+
+        declaration = declare('value')
+        # The existing root accessor already uses the original parameter type.
+        if emit_accessors and (path or field_mode):
+            helpers.extend(_emit_sv_ref_typed_access(method, access, declaration, value,
+                           method.canonical_id + '.' + label, readonly=parameter.direction == 'const ref',
+                           handle=parameter.handle, handle_node=handle_node))
+        serve = name_for(('ref_serve_node', method.canonical_id, parameter.name, path),
+                         lambda: f'serve_{method.name}_{label}')
+        capture = name_for(('ref_capture_node', method.canonical_id, parameter.name, path),
+                           lambda: f'capture_{method.name}_{label}')
+        nodes[path] = (node, value, holder, access, declare, serve, capture, path)
+        if 'element' in node:
+            child = (value.value_codec if isinstance(value, svtypes.AssocArray) else
+                     svtypes.FieldDescriptor(value).resolve_path(svtypes.FieldPath().index(0)).codec)
+            visit(node['element'], child, (*path, 'item'), handle_node[3] if handle_node is not None else None)
+        members = {} if svtypes.schema_descriptor(value).schema.get('packed') else node.get('members', {})
+        for name, member in members.items():
+            child = svtypes.FieldDescriptor(value).resolve_path(svtypes.FieldPath().member(name)).codec
+            visit(member, child, (*path, name))
+
+    visit(layout, codec)
+
+    def select(path, expression, depth, operation, selected, failed):
+        node, value, *_ = nodes[path]
+        lines = [f'if ({operation}.path_kind.size() == {depth}) begin',
+                 *selected(nodes[path], expression),
+                 'end else begin']
+        if 'element' in node:
+            if isinstance(value, svtypes.AssocArray):
+                key = f'_svx__key_{depth}'
+                lines.extend([f"  {node['key_sv']} {key};", '  int _svx__key_offset;',
+                              '  _svx__key_offset = 0;',
+                              f'  if ({operation}.path_kind[{depth}] == 3) begin',
+                              f'    {svtypes.sv_packer_expression(value.key_codec)}::unpack({key}, {operation}.path_key[{depth}], _svx__key_offset);',
+                              f'    if (_svx__key_offset != {operation}.path_key[{depth}].size() || !{expression}.exists({key})) begin',
+                              *('      ' + line for line in failed('missing or malformed Ref associative key')),
+                              '    end else begin',
+                              *('      ' + line for line in select((*path, 'item'), f'{expression}[{key}]', depth + 1, operation, selected, failed)),
+                              '    end', '  end else begin',
+                              *('    ' + line for line in failed('Ref path requires an associative key')), '  end'])
+            else:
+                size = f'$size({expression})' if isinstance(value, svtypes.Array) else f'{expression}.size()'
+                index = f'{operation}.path_index[{depth}]'
+                native_index = (f'($left({expression}) + (($left({expression}) <= $right({expression})) ? '
+                                f'{index} : -{index}))' if isinstance(value, svtypes.Array) else index)
+                lines.extend([f'  if ({operation}.path_kind[{depth}] == 2 && {index} < {size}) begin',
+                              *('    ' + line for line in select((*path, 'item'), f'{expression}[{native_index}]', depth + 1, operation, selected, failed)),
+                              '  end else begin', *('    ' + line for line in failed('invalid Ref element index')), '  end'])
+        elif 'members' in node and not svtypes.schema_descriptor(value).schema.get('packed'):
+            lines.extend([f'  if ({operation}.path_kind[{depth}] == 1) begin',
+                          f'    case ({operation}.path_member[{depth}])'])
+            for name in node['members']:
+                lines.extend([f'      {json.dumps(name)}: begin',
+                              *('        ' + line for line in select((*path, name), f'{expression}.{name}', depth + 1, operation, selected, failed)),
+                              '      end'])
+            lines.extend(['      default: begin',
+                          *('        ' + line for line in failed('unknown Ref struct member')), '      end',
+                          '    endcase', '  end else begin',
+                          *('    ' + line for line in failed('Ref path requires a struct member')), '  end'])
+        else:
+            message = ('packed struct members are not independent SV ref variables'
+                       if 'members' in node else 'Ref path continues beyond a variable leaf')
+            lines.extend('  ' + line for line in failed(message))
+        lines.append('end')
+        return lines
+
+    return helpers, nodes, select
+
+
+@sv_name_scope()
+def _emit_sv_ref_native_acquisition(method: Method, parameter: Parameter, *, field_mode=False,
+                                   callback_source=None):
+    """Generate task holders using the shared native layout selector."""
+    import svtypes
+    from .ref_leases import holder_declarations, holder_call
+
+    if method.timing != 'task':
+        raise SVXInheritanceError('native Ref acquisition requires a task ref parameter')
+    helpers, nodes, select = _collect_sv_ref_native_layout(method, parameter, field_mode=field_mode)
+    qualifier = 'static ' if method.is_static else ''
+    root_source = callback_source or method
+    retain_roots = not field_mode or callback_source is not None
+    refs = tuple(p for p in root_source.parameters if p.direction in {'ref', 'const ref'})
+    arguments = ', '.join(p.name for p in refs)
+    root_parameters = _sv_parameters(replace(root_source, parameters=refs))
+    retained_roots = tuple(replace(p, name=f'_svx__source_{i}') for i, p in enumerate(refs))
+    retained_parameters = _sv_parameters(replace(root_source, parameters=retained_roots))
+    retained_arguments = ', '.join(p.name for p in retained_roots)
+    retained_suffix = ', ' + retained_parameters if retain_roots else ''
+    retained_calls = ', ' + retained_arguments if retain_roots else ''
+    selected_name, state_name = _sv_generated_names({p.name for p in refs},
+                                                   ('_svx__selected', '_svx__state')).values()
+    for path, (_, _, holder, access, declare, serve, capture, _) in nodes.items():
+        declaration = declare('value')
+        child_definitions = []
+        root_call = None
+        if retain_roots:
+            from .ref_root_leases import emit_root_lease_call
+            from .ref_roots import native_layout_member
+            node, value = nodes[path][:2]
+            held = native_layout_member(parameter, node, value)
+            root_call = serve + '_roots'
+            helpers.extend(emit_root_lease_call(replace(root_source, is_static=method.is_static),
+                                               held, declare('_svx__held'), root_call))
+
+        def child_selected(child, expression):
+            # Bind the selected lvalue before a fork can schedule a competing mutation.
+            child_capture = name_for(('ref_capture_child', method.canonical_id, parameter.name, path, child[7]),
+                                     lambda: f'capture_child_{method.name}_{parameter.name}_' +
+                                     '_'.join((*path, *child[7])))
+            child_definitions.extend([
+                f'    {qualifier}task {child_capture}({child[4]("_svx__selected")}, {declaration},',
+                '      input _svx__ref_service_endpoint _svx__endpoint, input _svx__ref_service_leases _svx__leases' + retained_suffix + ');',
+                *('      ' + line for line in _emit_sv_ref_child_branch('_svx__selected', child[2], serve, roots=retained_calls)),
+                '    endtask', ''])
+            return [f'{child_capture}({expression}, value, _svx__endpoint, _svx__leases{retained_calls});', 'return;']
+
+        def child_failed(message):
+            return [f'_svx__endpoint._svx__complete(0, null, {json.dumps(message)});']
+
+        child_lines = select(path, 'value', 0, 'request.operation', child_selected, child_failed)
+        helpers.extend([
+            f'    {qualifier}task {holder}({declaration},',
+            '      input _svx__ref_service_endpoint _svx__endpoint, input _svx__ref_service_leases _svx__leases' + retained_suffix + ');',
+            '      _svx__endpoint._svx__activate();',
+            f'      {serve}(value, _svx__endpoint, _svx__leases{retained_calls});', '    endtask', '',
+            f'    {qualifier}task {serve}({declaration},',
+            '      input _svx__ref_service_endpoint _svx__endpoint, input _svx__ref_service_leases _svx__leases' + retained_suffix + ');',
+            '      _svx__ref_service_request request;', '      bit stop;', '      bit ok;',
+            '      chandle response;', '      string error;',
+            *holder_declarations(declare('_svx__held_type')), '      forever begin',
+            '        _svx__endpoint._svx__next(request, stop);', '        if (stop) return;',
+            *holder_call(parameter.direction == 'const ref', root_call=(
+                f'{root_call}(value, {retained_arguments}, request.native_call)' if root_call else None)),
+            '        if (request.operation.code == 7) begin',
+            *('          ' + line for line in child_lines),
+            '        end else begin',
+            f'          response = {access}(value, request.operation, ok, error);',
+            '          _svx__endpoint._svx__complete(ok, response, error);',
+            '        end', '      end', '    endtask', ''])
+        helpers.extend(child_definitions)
+        if not field_mode:
+            helpers.extend([
+                f'    {qualifier}task {capture}({declare(selected_name)}, {root_parameters},',
+                f'      input _svx__ref_task_state {state_name});',
+                *('      ' + line for line in _emit_sv_ref_acquire_branch(
+                    method, state_name, value_expression=selected_name, holder_name=holder, holder_leases=True,
+                    holder_roots=True)),
+                '    endtask', ''])
+
+    if field_mode:
+        def field_selected(info, expression):
+            return [f'{info[2]}({expression}, _svx__endpoint, _svx__leases{retained_calls});']
+
+        def field_failed(message):
+            return [f'_svx__endpoint._svx__invalidate({{_svx__field_id, ": ", {json.dumps(message)}}});']
+
+        helpers.extend([
+            f'    {qualifier}task _svx__capture({nodes[()][4]("value")},',
+            '      input string _svx__field_id, input svx_field_operation operation,',
+            '      input _svx__ref_service_endpoint _svx__endpoint, input _svx__ref_service_leases _svx__leases' + retained_suffix + ');',
+            *('      ' + line for line in select((), 'value', 0, 'operation', field_selected, field_failed)),
+            '    endtask', ''])
+        return helpers, '_svx__capture'
+
+    def acquire(state, operation):
+        def selected(info, expression):
+            return [f'{info[6]}({expression}, {arguments}, {state});']
+
+        def failed(message):
+            return [f'{state}.ok = 0; {state}.error = {json.dumps(message)};']
+
+        return select((), parameter.name, 0, operation, selected, failed)
+
+    return helpers, acquire
+
+
+def _emit_sv_ref_child_branch(expression, holder, serve, *, roots=''):
+    return ['begin', '  _svx__ref_service_endpoint child;',
+            '  _svx__ref_service_context continuation;', '  process previous;',
+            '  child = new();', '  continuation = new();', '  previous = process::self();',
+            '  fork', f'    {holder}({expression}, child, _svx__leases{roots});',
+            '    begin', '      bit ok;', '      string error;', '      chandle reply;',
+            '      longint unsigned identity;',
+            '      _svx__endpoint._svx__transfer_consumer(previous, continuation);',
+            '      child._svx__wait_active(ok, error);',
+            '      if (ok) begin',
+            '        identity = _svx__leases._svx__register(child);',
+            '        reply = _svx__leases._svx__token_payload(identity);', '      end',
+            '      _svx__endpoint._svx__complete(ok, reply, error);',
+            f'      {serve}(value, _svx__endpoint, _svx__leases{roots});',
+            '    end', '  join', 'end']
+
+
+def _emit_sv_ref_acquire_branch(method: Method, state: str, *,
+                                value_expression: str, holder_name: str, holder_leases=False,
+                                holder_roots=False) -> list[str]:
+    """Keep a selected typed lvalue alive while the owning pump continues."""
+    refs = tuple(p for p in method.parameters if p.direction in {'ref', 'const ref'})
+    if method.timing != 'task' or not refs:
+        raise SVXInheritanceError('live Ref acquisition requires a task with ref parameters')
+    names = _sv_generated_names({p.name for p in refs} | {state},
+                               ('_svx__context', '_svx__endpoint', '_svx__identity',
+                                '_svx__cleanup_ok', '_svx__cleanup_error'))
+    context, endpoint, identity, cleanup_ok, cleanup_error = names.values()
+    arguments = ', '.join(p.name for p in refs)
+    holder_arguments = f'{value_expression}, {endpoint}' + (f', {state}.leases' if holder_leases else '')
+    if holder_roots:
+        holder_arguments += ', ' + arguments
+    return ['begin',
+            f'  _svx__ref_service_context {context};',
+            f'  _svx__ref_service_endpoint {endpoint};',
+            f'  longint unsigned {identity};',
+            f'  {identity} = 0;', f'  {endpoint} = new();', f'  {context} = new();',
+            '  fork', f'    {holder_name}({holder_arguments});',
+            '    begin', f'      bit {cleanup_ok};', f'      string {cleanup_error};',
+            f'      {context}._svx__enter();',
+            f'      {endpoint}._svx__wait_active({state}.ok, {state}.error);',
+            f'      if ({state}.ok) begin',
+            f'        {identity} = {state}.leases._svx__register({endpoint});',
+            f'        {state}.reply = {state}.leases._svx__token_payload({identity});',
+            f'        _svx__pump_{method.name}({arguments}, {state});',
+            '      end',
+            f'      if ({state}.done || !{state}.ok) begin',
+            f'        {state}.leases._svx__drain({cleanup_ok}, {cleanup_error});',
+            f'        if ({state}.ok && !{cleanup_ok}) begin',
+            f'          {state}.ok = 0; {state}.error = {cleanup_error};',
+            '        end', '      end',
+            f'      if ({endpoint}._svx__is_open()) begin',
+            f'        if ({identity} != 0)',
+            f'          {state}.leases._svx__release({identity}, {cleanup_ok}, {cleanup_error});',
+            '        else',
+            f'          {endpoint}._svx__close({cleanup_ok}, {cleanup_error});',
+            f'        if ({state}.ok && !{cleanup_ok}) begin',
+            f'          {state}.ok = 0; {state}.error = {cleanup_error};',
+            '        end', '      end', f'      {context}._svx__leave();',
+            '    end', '  join', 'end']
+
+
+def _emit_sv_ref_task_pump(method: Method, borrow_handlers=None, *, root_call=False) -> list[str]:
+    from .ref_roots import root_routes
+    """Generate the owning task loop; typed acquisition handlers retain lvalues."""
+    if method.timing != 'task':
+        raise SVXInheritanceError('a task Ref pump cannot implement a function callback')
+    refs = tuple(p for p in method.parameters if p.direction in {'ref', 'const ref'})
+    if not refs:
+        raise SVXInheritanceError('a task Ref pump requires ref parameters')
+    borrow_handlers = borrow_handlers or {}
+    unknown = set(borrow_handlers) - {p.name for p in refs}
+    if unknown:
+        raise SVXInheritanceError(f'{method.canonical_id}: unknown Ref acquisition handlers: {sorted(unknown)}')
+    names = _sv_generated_names({p.name for p in refs},
+                               ('_svx__state', '_svx__bytes', '_svx__operation',
+                                '_svx__identity', '_svx__endpoint', '_svx__lease_error'))
+    state, data, operation, identity, endpoint, lease_error = names.values()
+    parameters = _sv_parameters(replace(method, parameters=refs))
+    qualifier = 'static ' if method.is_static else ''
+    lines = [f'    {qualifier}task _svx__pump_{method.name}(',
+             f'      {parameters}, input _svx__ref_task_state {state});',
+             f'      byte unsigned {data}[$];', f'      svx_field_operation {operation};',
+             f'      longint unsigned {identity};',
+             f'      _svx__ref_service_endpoint {endpoint};', f'      string {lease_error};',
+             '      forever begin',
+             f'        svx_ref_step_task({state}.frame, {state}.reply, {state}.done, {state}.slot,',
+             f'                          {state}.ok, {state}.response, {state}.error);',
+             f'        {state}.reply = null;',
+             f'        if (!{state}.ok && {state}.error == "SVX_REF_CANCELLED") _svx__ref_cancel_call();',
+             f'        if (!{state}.ok || {state}.done) return;',
+             f'        svx_payload_to_byte_queue({state}.response, {data});',
+             f'        svx_payload_destroy({state}.response); {state}.response = null;',
+             f'        if (!svx_field_operation_unpack({data}, {operation}, {state}.error)) begin',
+             f'          {state}.ok = 0; return;', '        end',
+             *([f'        if (' + ' || '.join(f'{state}.slot == {json.dumps(slot)}' for slot, _ in root_routes(method)) + ') begin',
+                f'          case ({state}.slot)',
+                *(f'            {json.dumps(slot)}: {helper}(' + ', '.join(p.name for p in refs) +
+                  f', {operation}, {state}.ok, {state}.reply, {state}.error);'
+                  for slot, helper in root_routes(method)),
+                '          endcase',
+                f'        end else if ({state}.leases._svx__resolve({state}.slot, {identity}, {endpoint}, {lease_error})) begin']
+               if root_call else [f'        if ({state}.leases._svx__resolve({state}.slot, {identity}, {endpoint}, {lease_error})) begin']),
+             f'          if ({operation}.code == 8) begin',
+             f'            {state}.leases._svx__release({identity}, {state}.ok, {state}.error);',
+             f'            {data}.delete();',
+             f'            {state}.reply = svx_payload_from_byte_queue({data}, "svx-ref-control", "", "");',
+             f'          end else if ({operation}.code == 9) begin',
+             f'            _svx__ref_invoke_lease({endpoint}, {operation}, {state}.ok, {state}.reply, {state}.error);',
+             '          end else begin',
+             f'            {endpoint}._svx__call({operation}, {state}.ok, {state}.reply, {state}.error);',
+             '          end', '        end else begin', f'          case ({state}.slot)']
+    for parameter in refs:
+        lines.extend([f'            {json.dumps(parameter.name)}: begin',
+                      f'              if ({operation}.code == 7) begin'])
+        handler = borrow_handlers.get(parameter.name)
+        if handler is None:
+            message = f'live Ref acquisition is not generated for {method.canonical_id}.{parameter.name}'
+            lines.extend([f'                {state}.ok = 0;',
+                          f'                {state}.error = {json.dumps(message)};'])
+        else:
+            lines.extend('                ' + line for line in handler(state, operation))
+        lines.extend(['                return;', '              end',
+                      f'              {state}.reply = {_ref_access_name(method, parameter)}({parameter.name}, {operation}, {state}.ok, {state}.error);',
+                      '            end'])
+    provider, field_id, root_provider = _sv_generated_names(
+        {p.name for p in refs} | set(names.values()),
+        ('_svx__provider', '_svx__field_id', '_svx__root_provider')).values()
+    capture_lines = _emit_sv_ref_acquire_branch(
+        method, state, value_expression=f'{field_id}, {operation}',
+        holder_name=f'{provider}._svx__capture_field', holder_leases=True)
+    if method.ref_capture_id is not None:
+        from .ref_field_roots import entry_name, interface_type
+        capture_lines = [f'{interface_type(method)} {root_provider};',
+                         f'if (!$cast({root_provider}, {provider})) begin',
+                         f'  {state}.ok = 0;',
+                         f'  {state}.error = {{{json.dumps(method.canonical_id + ": field owner lacks original Ref capture entry: ")}, {field_id}}};',
+                         'end else begin',
+                         *('  ' + line for line in _emit_sv_ref_acquire_branch(
+                             method, state, value_expression=f'{field_id}, {operation}',
+                             holder_name=f'{root_provider}.{entry_name(method)}', holder_leases=True,
+                             holder_roots=True)), 'end']
+    lines.extend(['            default: begin',
+                  f'              _svx__ref_field_owner {provider};',
+                  f'              string {field_id};',
+                  f'              if ({state}.slot.len() >= 12 && {state}.slot.substr(0, 11) == "_svx__field:") begin',
+                  f'                if ({operation}.code != 7) begin',
+                  f'                  {state}.ok = 0;',
+                  f'                  {state}.error = "native field capture requires a borrow operation";',
+                  f'                end else if (_svx__ref_task_pump::_svx__resolve_field({state}.slot, {provider}, {field_id}, {state}.error)) begin',
+                  *('                  ' + line for line in capture_lines),
+                  '                end else begin', f'                  {state}.ok = 0;',
+                  '                end', '                return;', '              end',
+                  f'              {state}.ok = 0;',
+                  f'              {state}.error = "unknown or released Ref parameter/lease";',
+                  '            end', '          endcase', '        end',
+                  f'        if (!{state}.ok) return;', '      end', '    endtask', ''])
+    return lines
+
+
 def _emit_sv_outbound_method(method: Method, *, python_base: bool = False, python_static: bool = False,
                              callback_boundary: str | None = None, reserve_receiver: bool = False) -> list[str]:
     if python_static and (python_base or not method.is_static):
@@ -3588,6 +4187,12 @@ def _emit_sv_outbound_method(method: Method, *, python_base: bool = False, pytho
     inputs = _request_parameters(method)
     outputs = _response_parameters(method)
     has_response = bool(outputs or method.return_type is not None)
+    refs = tuple(parameter for parameter in method.parameters if parameter.direction in {'ref', 'const ref'})
+    from .ref_roots import supports_root_call, emit_root_call, root_routes, has_native_self, receiver_capability
+    root_call = (supports_root_call(method) and (not python_static or receiver_capability(method))
+                 and (not python_base or receiver_capability(method)))
+    function_borrows = _has_sv_function_borrow_layout(method)
+    framed = bool(refs) or method.timing == 'task' or function_borrows
     names = _sv_generated_names(
         {parameter.name for parameter in method.parameters} | {method.name},
         ("ok", "request", "response", "error", "bytes", "offset", "request_value", "response_value", "result"),
@@ -3598,8 +4203,7 @@ def _emit_sv_outbound_method(method: Method, *, python_base: bool = False, pytho
     if callback_boundary is not None:
         if python_base or python_static:
             raise SVXInheritanceError('callback boundary cannot select a static or qualified-base route')
-        callback_id = _PYTHON_CALLBACK_METHOD_PREFIX + json.dumps(
-            {'boundary': callback_boundary, 'method': method.canonical_id}, separators=(',', ':'))
+        callback_id = _callback_method_id(callback_boundary, method.canonical_id)
     receiver_id = "0" if python_static else "this.__svx_remote_object_id"
     qualifier = "static " if python_static else "" if python_base and not method.virtual else "virtual "
     header = (f"    {qualifier}task {method.name}({parameters});" if method.timing == "task"
@@ -3614,6 +4218,16 @@ def _emit_sv_outbound_method(method: Method, *, python_base: bool = False, pytho
         lines.append(f"      {_call_record_class_name(method.canonical_id, 'response')} {rsp};")
     if method.return_type is not None:
         lines.append(f"      {_sv_return_type(method)} {returned};")
+    if framed:
+        ref_names = _sv_generated_names(set(names.values()) | {parameter.name for parameter in method.parameters},
+                                       ('_svx__ref_frame', '_svx__ref_done', '_svx__ref_slot', '_svx__ref_reply', '_svx__ref_operation', '_svx__ref_state'))
+        frame, done, slot, reply, operation, state = ref_names.values()
+        lines.extend([f'      longint unsigned {frame};', f'      chandle {reply};'])
+        if method.timing == 'task' or function_borrows:
+            lines.append(f'      _svx__ref_task_state {state};')
+        else:
+            lines.extend([f'      bit {done};', f'      string {slot};',
+                          f'      svx_field_operation {operation};'])
     if reserve_receiver and not python_static:
         lines.append("      this.__svx_reserve_early_receiver();")
     if inputs:
@@ -3627,8 +4241,50 @@ def _emit_sv_outbound_method(method: Method, *, python_base: bool = False, pytho
         f'      {request} = svx_payload_from_byte_queue({data}, "svx-inheritance", "", "application/x-svx-inheritance");',
         "      // Cross the language boundary using this method's canonical ID.",
     ])
-    if method.timing == "task":
-        lines.append(f"      svx_inheritance_call_python({receiver_id}, {json.dumps(callback_id)}, {request}, {ok}, {response}, {error});")
+    if framed:
+        lines.extend([
+            f'      {frame} = svx_ref_begin({receiver_id}, {json.dumps(callback_id)}, {request}, {int(method.timing == "function")}, {ok}, {error});',
+            f'      svx_payload_destroy({request}); {request} = null;',
+            f'      if ({ok}) begin',
+        ])
+        if method.timing == 'task':
+            arguments = ', '.join(p.name for p in refs)
+            lines.extend([f'        _svx__ref_service_context::_svx__watch_frame({frame});',
+                          f'        {state} = new();', f'        {state}.frame = {frame};',
+                          (f'        _svx__pump_{method.name}({arguments}, {state});' if refs else
+                           f'        _svx__ref_task_pump::run({state});'),
+                          f'        {ok} = {state}.ok; {error} = {state}.error;',
+                          f'        {response} = {state}.response; {reply} = {state}.reply;'])
+        elif function_borrows:
+            from .ref_function_leases import pump_name
+            arguments = ', '.join(p.name for p in refs)
+            lines.extend([f'        {state} = new(); {state}.frame = {frame}; {state}.ok = 1;',
+                          f'        {pump_name(method)}(' + ', '.join(filter(None, (arguments, state))) + ');',
+                          f'        {ok} = {state}.ok; {error} = {state}.error;',
+                          f'        {response} = {state}.response; {reply} = {state}.reply;'])
+        else:
+            lines.extend(['        forever begin',
+                          f'          {response} = svx_ref_step({frame}, {reply}, {done}, {slot}, {ok}, {error});',
+                          f'          {reply} = null;', f'          if (!{ok} || {done}) break;',
+                          f'          svx_payload_to_byte_queue({response}, {data});',
+                          f'          svx_payload_destroy({response});', f'          {response} = null;',
+                          f'          if (!svx_field_operation_unpack({data}, {operation}, {error})) begin',
+                          f'            {ok} = 0; break;', '          end', f'          case ({slot})'])
+            if root_call:
+                for route, helper in root_routes(method):
+                    lines.append(f'            {json.dumps(route)}: {helper}(' +
+                                 ', '.join(p.name for p in refs) + f', {operation}, {ok}, {reply}, {error});')
+            for parameter in refs:
+                lines.append(f'            {json.dumps(parameter.name)}: {reply} = {_ref_access_name(method, parameter)}({parameter.name}, {operation}, {ok}, {error});')
+            lines.extend(['            default: begin', f'              {ok} = 0; {error} = "unknown Ref parameter";',
+                          '            end', '          endcase', f'          if (!{ok}) break;',
+                          '        end'])
+        lines.extend(['      end', f'      if (!{ok}) begin : _svx__ref_cleanup',
+                      '        bit cleanup_ok;', '        string cleanup_error;',
+                      f'        svx_ref_close({frame}, cleanup_ok, cleanup_error);',
+                      f'        if ({reply} != null) svx_payload_destroy({reply});', '      end'])
+        if method.timing == 'task':
+            lines.append(f'      _svx__ref_service_context::_svx__unwatch_frame({frame});')
     else:
         lines.append(f"      {response} = svx_inheritance_call_python_function({receiver_id}, {json.dumps(callback_id)}, {request}, {ok}, {error});")
     lines.extend([f"      svx_payload_destroy({request});", f"      if (!{ok}) begin",
@@ -3664,11 +4320,33 @@ def _emit_sv_outbound_method(method: Method, *, python_base: bool = False, pytho
     if method.return_type is not None:
         lines.append(f"      return {returned};")
     lines.append("    endfunction" if method.timing == "function" else "    endtask")
-    return ['', f'    // Core operation: {method.canonical_id}', *lines[1:]]
+    helpers = [line for parameter in refs for line in _emit_sv_ref_access(method, parameter)]
+    if refs and method.timing == 'task':
+        handlers = {}
+        if _has_sv_task_borrow_layout(method):
+            for parameter in refs:
+                native_helpers, handler = _emit_sv_ref_native_acquisition(method, parameter)
+                helpers.extend(native_helpers)
+                handlers[parameter.name] = handler
+        helpers.extend(_emit_sv_ref_task_pump(method, handlers, root_call=root_call))
+    if function_borrows:
+        from .ref_function_leases import emit_function_pump
+        helpers.extend(emit_function_pump(method, root_call=root_call))
+    if root_call:
+        if has_native_self(method):
+            helpers.extend(emit_root_call(method))
+        for target in method.ref_native_methods:
+            helpers.extend(emit_root_call(method, target))
+    return [*helpers, '', f'    // Core operation: {method.canonical_id}', *lines[1:]]
 
 
 def _emit_sv_dispatch_case(method: Method, receiver: str = "", *, initialize_payload: bool = False) -> list[str]:
-    if method.pure_virtual and receiver == "super.":
+    if any(parameter.direction in {'ref', 'const ref'} for parameter in method.parameters):
+        return [f'        {json.dumps(method.canonical_id)}: begin',
+                '          ok = 0; response = null;',
+                '          error = "Python -> SV Ref bridge is not connected yet";',
+                '        end']
+    if method.pure_virtual and (receiver == "super." or receiver.endswith('::')):
         # A concrete mirror implements the virtual callback, but its source
         # pure method still has no qualified base implementation to invoke.
         return [
@@ -3872,7 +4550,7 @@ def _emit_sv_value_field_dispatch_cases(cls: ForeignClass, field: Field, *, acce
             '        end',
             *_emit_sv_field_operation_case(cls, field),
         ]
-    struct_value = isinstance(codec, svtypes.SvStruct)
+    struct_value = isinstance(codec, (svtypes.SvStruct, svtypes.Queue))
     lines = [
         f"        {json.dumps(field_id + '@svx_field_read')}: begin",
         *([f'          {svtypes.sv_declaration(codec, "field_read_value")};'] if accessors else []),
@@ -3895,7 +4573,8 @@ def _emit_sv_value_field_dispatch_cases(cls: ForeignClass, field: Field, *, acce
         f"          {packer}::unpack({'field_wire' if struct_value or accessors else 'this.' + field.name}, bytes, field_offset);",
         f'          svx_require_unpacked_all("{field_id}", "field write", "field value", field_offset, bytes.size());',
         *([f'          {accessors[1]}(field_wire);'] if accessors else
-          [f'          this.{field.name} = field_wire;'] if struct_value else []),
+          [f'          this.{field.name} = ' + ('{field_wire};' if isinstance(codec, svtypes.Queue) else 'field_wire;')]
+          if struct_value else []),
         "          bytes.delete();",
         "          ok = 1;",
         '          error = "";',
@@ -3977,6 +4656,17 @@ def _emit_sv_handle_field_dispatch_cases(cls: ForeignClass, field: Field) -> lis
     return lines
 
 
+def _emit_sv_handle_value_pack(binding, codec, node, expression):
+    import svtypes
+
+    adapter = _handle_adapter_name(binding if node is not None else replace(binding, collection_binding=None))
+    wire = _handle_nested_type(binding, f'wire_{node[0]}') if node is not None else 'remote_ref'
+    suffix = f'_{node[0]}' if node is not None else ''
+    return [f'{wire} field_wire;',
+            f'field_wire = {adapter}::encode{suffix}({expression});',
+            f'{svtypes.sv_packer_expression(codec)}::pack(field_wire, bytes);']
+
+
 def _emit_sv_handle_sequence_mutation(binding, codec, node, expression, field_id, depth, *, indexed):
     import svtypes
 
@@ -4022,11 +4712,15 @@ def _emit_sv_handle_sequence_mutation(binding, codec, node, expression, field_id
     lines.extend([*('    ' + line for line in success), '  end', 'end'])
     if indexed:
         lines.append(f'else if ((operation.code == 3 || operation.code == 5) && {index} < {size}) begin')
+        if not queue:
+            lines.append(f'  {native} field_sequence[];')
+        lines.extend(['  if (operation.code == 5) begin',
+                      *('    ' + line for line in _emit_sv_handle_value_pack(
+                          binding, child_codec, child, f'{expression}[{index}]')), '  end'])
         if queue:
             lines.append(f'  {expression}.delete({index});')
         else:
-            lines.extend([f'  {native} field_sequence[];',
-                          f'  field_sequence = new[{size} - 1];',
+            lines.extend([f'  field_sequence = new[{size} - 1];',
                           f'  for (int i = 0; i < {index}; i++) field_sequence[i] = {expression}[i];',
                           f'  for (int i = {index} + 1; i < {size}; i++) field_sequence[i - 1] = {expression}[i];',
                           f'  {expression} = field_sequence;'])
@@ -4053,6 +4747,7 @@ def _emit_sv_handle_sequence_mutation(binding, codec, node, expression, field_id
 def _emit_sv_deep_handle_field_access(binding, codec, node, expression, field_id, depth=0):
     """Convert only the addressed native handle value, never its parent."""
     import svtypes
+    readonly = _field_readonly.get()
 
     with svtypes.sv_codegen_context(codec, prefix=f'__svx_handle_path_{depth}') as declarations:
         packer = svtypes.sv_packer_expression(codec)
@@ -4063,22 +4758,23 @@ def _emit_sv_deep_handle_field_access(binding, codec, node, expression, field_id
         suffix = f'_{node[0]}' if node is not None else ''
         success = [line.strip() for line in _emit_sv_field_operation_success()]
         lines = [f'if (operation.path_kind.size() == {depth}) begin',
-                 '  if (operation.code == 0) begin', f'    {wire} field_wire;',
-                 f'    field_wire = {adapter}::encode{suffix}({expression});',
-                 f'    {packer}::pack(field_wire, bytes);',
-                 *('    ' + line for line in success),
-                 '  end else if (operation.code == 1 && operation.has_payload) begin',
-                 f'    {wire} field_wire;', f'    {native} field_native;']
-        if node is None:
-            lines.append(f'    field_wire = new({json.dumps(binding.target_type_name)});')
-        lines.extend(['    field_offset = 0;',
+                 '  if (operation.code == 0) begin',
+                 *('    ' + line for line in _emit_sv_handle_value_pack(binding, codec, node, expression)),
+                 *('    ' + line for line in success)]
+        if not readonly:
+            lines.extend(['  end else if (operation.code == 1 && operation.has_payload) begin',
+                          f'    {wire} field_wire;', f'    {native} field_native;'])
+            if node is None:
+                lines.append(f'    field_wire = new({json.dumps(binding.target_type_name)});')
+            lines.extend(['    field_offset = 0;',
                       f'    {packer}::unpack(field_wire, operation.payload, field_offset);',
                       f'    svx_require_unpacked_all("{field_id}", "field write", "field leaf", field_offset, operation.payload.size());',
                       f'    if (!{adapter}::decode{suffix}(field_wire, field_native, error)) begin',
                       '      ok = 0; response = null;', '    end else begin',
                       f'      {expression} = field_native;',
-                      *('      ' + line for line in success), '    end', '  end'])
-        if isinstance(codec, (svtypes.DynArray, svtypes.Queue)):
+                      *('      ' + line for line in success), '    end'])
+        lines.append('  end')
+        if not readonly and isinstance(codec, (svtypes.DynArray, svtypes.Queue)):
             lines.append('  else begin')
             lines.extend('    ' + line for line in _emit_sv_handle_sequence_mutation(
                 binding, codec, node, expression, field_id, depth, indexed=False))
@@ -4099,12 +4795,17 @@ def _emit_sv_deep_handle_field_access(binding, codec, node, expression, field_id
                               '    field_offset = 0;',
                               f'    {svtypes.sv_packer_expression(codec.key_codec)}::unpack({key}, operation.path_key[{depth}], field_offset);',
                               f'    svx_require_unpacked_all("{field_id}", "field key", "field key", field_offset, operation.path_key[{depth}].size());',
-                              f'    if (!{expression}.exists({key}) && !(operation.path_kind.size() == {depth + 1} && operation.code == 1 && operation.has_payload)) begin',
-                              '      ok = 0; error = "missing associative field key";',
+                              f'    if (!{expression}.exists({key})' + (') begin' if readonly else f' && !(operation.path_kind.size() == {depth + 1} && operation.code == 1 && operation.has_payload)) begin'),
+                              '      ok = 0; error = "missing associative field key";'])
+                if not readonly:
+                    lines.extend([
                               f'    end else if (operation.path_kind.size() == {depth + 1} && (operation.code == 3 || operation.code == 5)) begin',
+                              '      if (operation.code == 5) begin',
+                              *('        ' + line for line in _emit_sv_handle_value_pack(
+                                  binding, child_codec, child, child_expression)), '      end',
                               f'      {expression}.delete({key});',
-                              *('      ' + line for line in success),
-                              '    end else begin'])
+                              *('      ' + line for line in success)])
+                lines.append('    end else begin')
                 child_lines = _emit_sv_deep_handle_field_access(
                     binding, child_codec, child, child_expression, field_id, depth + 1)
                 lines.extend('      ' + line for line in child_lines)
@@ -4114,7 +4815,7 @@ def _emit_sv_deep_handle_field_access(binding, codec, node, expression, field_id
                 child_codec = svtypes.FieldDescriptor(codec).resolve_path(svtypes.FieldPath().index(0)).codec
                 size = f'$size({expression})' if isinstance(codec, svtypes.Array) else f'{expression}.size()'
                 index = f'operation.path_index[{depth}]'
-                if isinstance(codec, (svtypes.DynArray, svtypes.Queue)):
+                if not readonly and isinstance(codec, (svtypes.DynArray, svtypes.Queue)):
                     lines.append(f'  if (operation.path_kind.size() == {depth + 1} && operation.path_kind[{depth}] == 2 && (operation.code == 2 || operation.code == 3 || operation.code == 5)) begin')
                     lines.extend('    ' + line for line in _emit_sv_handle_sequence_mutation(
                         binding, codec, node, expression, field_id, depth, indexed=True))
@@ -4197,6 +4898,26 @@ def _emit_sv_field_operation_success() -> list[str]:
     ]
 
 
+def _emit_sv_field_value_pack(codec, expression, field_id, *, schema=None, packer=None):
+    import svtypes
+    from .struct_contract import _contains_native_reference, _convert_native_reference
+
+    if schema is None:
+        schema = svtypes.schema_descriptor(codec).to_dict()['schema']
+    if packer is None:
+        packer = svtypes.sv_packer_expression(codec)
+    if _contains_native_reference(schema):
+        return [f'{svtypes.sv_declaration(codec, "field_wire")};',
+                *_convert_native_reference(schema, expression, 'field_wire', encode=True, where=field_id),
+                f'{packer}::pack(field_wire, bytes);']
+    if _field_readonly.get() and isinstance(codec, (svtypes.Array, svtypes.DynArray,
+                                                  svtypes.AssocArray, svtypes.SvStruct)):
+        return [f'{svtypes.sv_declaration(codec, "_svx__read_value")};',
+                f'_svx__read_value = {expression};',
+                f'{packer}::pack(_svx__read_value, bytes);']
+    return [f'{packer}::pack({expression}, bytes);']
+
+
 def _emit_sv_sequence_mutation(codec: Any, expression: str, field_id: str,
                                depth: int, *, indexed: bool) -> list[str]:
     import svtypes
@@ -4269,11 +4990,16 @@ def _emit_sv_sequence_mutation(codec: Any, expression: str, field_id: str,
                       f"    {expression} = field_sequence;", "  end"])
     lines.extend([*("  " + line for line in success), "end",
                   f"else if ((operation.code == 3 || operation.code == 5) && {index} < {size}) begin"])
+    if not queue:
+        lines.append(f'  {child_type} field_sequence[];')
+    lines.extend(['  if (operation.code == 5) begin',
+                  *('    ' + line for line in _emit_sv_field_value_pack(
+                      child, f'{expression}[{index}]', field_id, schema=child_schema, packer=child_packer)),
+                  '  end'])
     if queue:
         lines.append(f"  {expression}.delete({index});")
     else:
-        lines.extend([f"  {child_type} field_sequence[];",
-                      f"  field_sequence = new[{size} - 1];",
+        lines.extend([f"  field_sequence = new[{size} - 1];",
                       f"  for (int i = 0; i < {index}; i++) field_sequence[i] = {expression}[i];",
                       f"  for (int i = {index} + 1; i < {size}; i++) field_sequence[i - 1] = {expression}[i];",
                       f"  {expression} = field_sequence;"])
@@ -4315,32 +5041,33 @@ def _emit_sv_deep_field_access_body(codec: Any, expression: str, field_id: str,
     from .struct_contract import _contains_native_reference, _convert_native_reference
     schema = svtypes.schema_descriptor(codec).to_dict()['schema']
     native_reference = _contains_native_reference(schema)
-    read = [f'    {packer}::pack({expression}, bytes);']
-    write = [f'    {expression} = field_wire;']
+    read = ['    ' + line for line in _emit_sv_field_value_pack(
+        codec, expression, field_id, schema=schema, packer=packer)]
+    replacement = '{field_wire}' if isinstance(codec, Queue) else 'field_wire'
+    write = [f'    {expression} = {replacement};']
     if native_reference:
-        read = [f'    {svtypes.sv_declaration(codec, "field_wire")};',
-                *_convert_native_reference(schema, expression, 'field_wire', encode=True, where=field_id),
-                f'    {packer}::pack(field_wire, bytes);']
         write = _convert_native_reference(schema, 'field_wire', expression, encode=False, where=field_id)
     lines = [f"if (operation.path_kind.size() == {depth}) begin",
              "  if (operation.code == 0) begin",
              *read,
              *["    " + line.strip() for line in _emit_sv_field_operation_success()],
-             "  end else if (operation.code == 1 && operation.has_payload) begin",
+             "  end"]
+    if not _field_readonly.get():
+        lines.extend(["  else if (operation.code == 1 && operation.has_payload) begin",
              f'    {svtypes.sv_declaration(codec, "field_wire")};',
              "    field_offset = 0;",
              f"    {packer}::unpack(field_wire, operation.payload, field_offset);",
              f'    svx_require_unpacked_all("{field_id}", "field write", "field leaf", field_offset, operation.payload.size());',
              *write,
              *["    " + line.strip() for line in _emit_sv_field_operation_success()],
-             "  end"]
-    if isinstance(codec, (DynArray, Queue)):
+             "  end"])
+    if isinstance(codec, (DynArray, Queue)) and not _field_readonly.get():
         lines.extend("  " + line for line in _emit_sv_sequence_mutation(
             codec, expression, field_id, depth, indexed=False))
     lines.extend(["  else begin",
              '    ok = 0; error = "unsupported deep field operation or missing payload";',
              "  end"])
-    if isinstance(codec, (DynArray, Queue)):
+    if isinstance(codec, (DynArray, Queue)) and not _field_readonly.get():
         lines.extend([f"end else if (operation.path_kind.size() == {depth + 1} &&",
                       f"             operation.path_kind[{depth}] == 2 &&",
                       "             (operation.code == 2 || operation.code == 3 || operation.code == 5)) begin",
@@ -4387,11 +5114,16 @@ def _emit_sv_deep_field_access_body(codec: Any, expression: str, field_id: str,
         if isinstance(codec, AssocArray):
             lines.extend([f"    if (!(operation.path_kind.size() == {depth + 1} && operation.code == 1 && operation.has_payload) &&",
                           f"        !{expression}.exists(field_key_{depth})) begin",
-                          '      ok = 0; error = "missing associative field key";',
+                          '      ok = 0; error = "missing associative field key";'])
+            if not _field_readonly.get():
+                lines.extend([
                           f"    end else if (operation.path_kind.size() == {depth + 1} && (operation.code == 3 || operation.code == 5)) begin",
+                          '      if (operation.code == 5) begin',
+                          *('        ' + line for line in _emit_sv_field_value_pack(child, child_expression, field_id)),
+                          '      end',
                           f"      {expression}.delete(field_key_{depth});",
-                          *["      " + line.strip() for line in _emit_sv_field_operation_success()],
-                          "    end else begin"])
+                          *["      " + line.strip() for line in _emit_sv_field_operation_success()]])
+            lines.append("    end else begin")
             lines.extend("      " + line for line in child_lines)
             lines.append("    end")
         else:
@@ -4709,10 +5441,118 @@ def _sv_core_unique_name(occupied: set[str], requested: str) -> str:
     return candidate
 
 
-def _emit_sv_core_method(method: Method, receiver: str, core_name: str, *, static: bool = False) -> list[str]:
+def _sv_ref_slot_names(method, core_name):
+    return {parameter.name: core_name + '_' + parameter.name
+            for parameter in method.parameters if parameter.direction in {'ref', 'const ref'}}
+
+
+def _sv_ref_type_declaration(parameter, alias):
+    codec = _codec_from_spec(parameter.type_binding.runtime_spec())
+    native = (_sv_handle_value_type(parameter.handle) if parameter.handle is not None
+              else json.loads(parameter.ref_layout_json)['sv'] if parameter.ref_layout_json
+              else _sv_value_type(parameter.type_binding))
+    import svtypes
+    rank, leaf = 0, codec
+    while isinstance(leaf, (svtypes.Array, svtypes.DynArray, svtypes.AssocArray)):
+        rank += 1
+        leaf = (leaf.value_codec if isinstance(leaf, svtypes.AssocArray) else
+                svtypes.FieldDescriptor(leaf).resolve_path(svtypes.FieldPath().index(0)).codec)
+    parts = _native_collection_parts(native, rank) if rank and native.rstrip().endswith(']') else None
+    return f'{parts[0]} {alias}{parts[1]}' if parts else f'{native} {alias}'
+
+
+def _emit_sv_ref_slot_types(method, core_name):
+    """Closed native types retain the lvalue type, not merely its wire width."""
+    lines, registrations = [], []
+    for parameter in method.parameters:
+        if parameter.direction not in {'ref', 'const ref'}:
+            continue
+        prefix = _sv_ref_slot_names(method, core_name)[parameter.name]
+        alias, slot = prefix + '_type', prefix + '_slot'
+        codec = _codec_from_spec(parameter.type_binding.runtime_spec())
+        declaration = _sv_ref_type_declaration(parameter, alias)
+        lines.extend([f'    typedef {declaration};',
+                      f'    class {slot} extends _svx__typed_ref_slot#({alias});'])
+        accessor = _emit_sv_ref_typed_access(replace(method, is_static=True), '_svx__access',
+                                            f'ref {alias} value', codec,
+                                            method.canonical_id + '.' + parameter.name,
+                                            handle=parameter.handle)
+        lines.extend('  ' + line for line in accessor)
+        lines.extend(['      virtual function chandle operate(svx_field_operation operation, output bit ok, output string error);',
+                      '        return _svx__access(value, operation, ok, error);',
+                      '      endfunction', '    endclass'])
+        registrations.append((parameter, slot, prefix + '_factory'))
+    from .ref_leases import supports_lease_call, emit_lease_calls
+    lease_call = supports_lease_call(method)
+    if lease_call:
+        aliases = tuple(_sv_ref_slot_names(method, core_name)[parameter.name] + '_type'
+                        for parameter, _, _ in registrations)
+        lines.extend(emit_lease_calls(method, core_name, aliases))
+    lines.append(f'    static function void {core_name}_prepare_refs();')
+    lines.extend(f'      _svx__typed_ref_factory#({slot}) {name};' for _, slot, name in registrations)
+    if lease_call:
+        lines.append(f'      {core_name}_lease_factory _svx__lease_factory;')
+    lines.append('      _svx__ref_slot_service::initialize();')
+    for parameter, _, name in registrations:
+        lines.extend([f'      {name} = new();',
+                      f'      _svx__ref_slot_store::factories[{json.dumps(method.canonical_id + "." + parameter.name)}] = {name};'])
+    if lease_call:
+        lines.extend(['      _svx__lease_factory = new();',
+                      f'      _svx__ref_native_calls::factories[{json.dumps(method.canonical_id)}] = _svx__lease_factory;'])
+    lines.append('    endfunction')
+    return lines
+
+
+def _emit_sv_ref_prepare_case(method, core_name):
+    if method.pure_virtual or not any(p.direction in {'ref', 'const ref'} for p in method.parameters):
+        return []
+    return [f'        {json.dumps(method.canonical_id + "@svx_ref_prepare")}: begin',
+            '          byte unsigned empty[$];',
+            f'          {core_name}_prepare_refs();', '          ok = 1; error = "";',
+            '          response = svx_payload_from_byte_queue(empty, "", "", "");',
+            '        end']
+
+
+def _emit_sv_core_method(method: Method, receiver: str, core_name: str, *, static: bool = False,
+                         ref_actuals: tuple[str, ...] | None = None,
+                         request_bytes: bool = False,
+                         receiver_type: str | None = None) -> list[str]:
     if method.pure_virtual:
         return []
     kind = 'task' if method.timing == 'task' else 'function'
+    refs = tuple(p for p in method.parameters if p.direction in {'ref', 'const ref'})
+    retained_refs = ref_actuals is not None
+    if retained_refs and len(ref_actuals) != len(refs):
+        raise SVXInheritanceError(f'{method.canonical_id}: retained Ref actual count does not match')
+    if request_bytes and not retained_refs:
+        raise SVXInheritanceError(f'{method.canonical_id}: byte requests require retained Ref actuals')
+    if refs and not retained_refs and method.ref_receiver_id is not None:
+        from .ref_roots import receiver_method_name
+        aliases = _emit_sv_ref_slot_types(method, core_name)
+        kind = 'task' if method.timing == 'task' else 'function'
+        lines = ['', *aliases,
+                 f'    {"static " if static else ""}{kind} {"void " if kind == "function" else ""}{core_name}(input chandle request, inout bit ok, output chandle response, inout string error);',
+                 '      longint _svx__ref_ids[$];', '      chandle _svx__values;',
+                 '      byte unsigned _svx__bytes[$];']
+        for index, parameter in enumerate(refs):
+            prefix = _sv_ref_slot_names(method, core_name)[parameter.name]
+            lines.append(f'      _svx__typed_ref_slot#({prefix}_type) _svx__argument_{index};')
+        lines.extend(['      _svx__values = _svx__ref_slot_store::decode_request(request, _svx__ref_ids, ok, error);',
+                      '      if (!ok) return;',
+                      f'      if (_svx__ref_ids.size() != {len(refs)}) begin',
+                      '        svx_payload_destroy(_svx__values);',
+                      f'        ok = 0; error = {json.dumps(method.canonical_id + ": wrong Ref argument count")}; return;', '      end'])
+        for index, parameter in enumerate(refs):
+            message = json.dumps(method.canonical_id + '.' + parameter.name + ': incompatible or retired native Ref slot')
+            lines.extend([f'      if (!_svx__ref_slot_store::slots.exists(_svx__ref_ids[{index}]) ||',
+                          f'          !$cast(_svx__argument_{index}, _svx__ref_slot_store::slots[_svx__ref_ids[{index}]])) begin',
+                          '        svx_payload_destroy(_svx__values);', f'        ok = 0; error = {message}; return;', '      end'])
+        lines.extend(['      svx_payload_to_byte_queue(_svx__values, _svx__bytes);',
+                      '      svx_payload_destroy(_svx__values); _svx__values = null;',
+                      f'      {"" if static else "this."}{receiver_method_name(method)}(_svx__bytes, ok, response, error, ' +
+                      ', '.join(f'_svx__argument_{i}.value' for i in range(len(refs))) + ');',
+                      f'    end{kind}'])
+        return lines
     inputs, outputs = _request_parameters(method), _response_parameters(method)
     has_response = bool(outputs or method.return_type is not None)
     req_type = _call_record_class_name(method.canonical_id, 'request')
@@ -4722,8 +5562,8 @@ def _emit_sv_core_method(method: Method, receiver: str, core_name: str, *, stati
     response_names = {p.name for p in outputs} | ({_method_return_slot(method)} if method.return_type else set())
     encode = record_api_name(response_names, 'encode')
     initialize = record_api_name(response_names, 'from_request')
-    aliases = []
-    short = core_name.removeprefix('_svx__core_')
+    aliases = _emit_sv_ref_slot_types(method, core_name) if refs and not retained_refs else []
+    short = core_name.removeprefix('_svx__core_').removeprefix('_svx__ref_call_')
     if inputs:
         aliases.append(f'    typedef {req_type} _svx__{short}_Request;')
         req_type = f'_svx__{short}_Request'
@@ -4731,25 +5571,61 @@ def _emit_sv_core_method(method: Method, receiver: str, core_name: str, *, stati
         aliases.append(f'    typedef {rsp_type} _svx__{short}_Response;')
         rsp_type = f'_svx__{short}_Response'
     body = []
+    if receiver_type is not None:
+        body.append(f'      typedef {receiver_type} _svx__base;')
+    if refs and not retained_refs:
+        body.extend(['      longint _svx__ref_ids[$];', '      chandle _svx__ref_values;'])
     if inputs:
         body.append(f'      {req_type} req;')
+        if request_bytes:
+            body.append('      int _svx__request_offset;')
     if has_response:
         body.append(f'      {rsp_type} rsp;')
     else:
         body.append('      byte unsigned empty_bytes[$];')
     arguments = {}
     for index, parameter in enumerate(method.parameters):
-        if parameter.handle is not None:
-            arguments[parameter.name] = f'_svx__argument_{index}'
+        if parameter in refs:
+            if retained_refs:
+                arguments[parameter.name] = ref_actuals[refs.index(parameter)]
+            else:
+                prefix = _sv_ref_slot_names(method, core_name)[parameter.name]
+                body.append(f'      _svx__typed_ref_slot#({prefix}_type) _svx__argument_{index};')
+                arguments[parameter.name] = f'_svx__argument_{index}.value'
+        elif parameter.handle is not None:
+            arguments[parameter.name] = f'_svx__value_{parameter.name}'
             body.append(f'      {_sv_handle_value_type(parameter.handle)} {arguments[parameter.name]};')
         else:
             arguments[parameter.name] = ('req.' if parameter.direction == 'input' else 'rsp.') + parameter.name
     if method.return_handle is not None:
         body.append(f'      {_sv_return_type(method)} _svx__result;')
+    request_value = 'request'
+    if refs and not retained_refs:
+        request_value = '_svx__ref_values'
+        body.extend(['      _svx__ref_values = _svx__ref_slot_store::decode_request(request, _svx__ref_ids, ok, error);',
+                     '      if (!ok) return;',
+                     f'      if (_svx__ref_ids.size() != {len(refs)}) begin',
+                     '        svx_payload_destroy(_svx__ref_values);',
+                     '        ok = 0; error = "wrong Ref argument count"; return;', '      end'])
+        for position, parameter in enumerate(refs):
+            index = method.parameters.index(parameter)
+            body.extend([f'      if (!_svx__ref_slot_store::slots.exists(_svx__ref_ids[{position}]) ||',
+                         f'          !$cast(_svx__argument_{index}, _svx__ref_slot_store::slots[_svx__ref_ids[{position}]])) begin',
+                         '        svx_payload_destroy(_svx__ref_values);',
+                         f'        ok = 0; error = {json.dumps(method.canonical_id + "." + parameter.name + ": incompatible or retired native Ref slot")}; return;',
+                         '      end'])
     if inputs:
-        body.append(f'      req = {req_type}::{decode}(request);')
+        if request_bytes:
+            body.extend(['      req = new();', '      _svx__request_offset = 0;',
+                         '      req.unpack(request, _svx__request_offset);',
+                         f'      svx_require_unpacked_all("{method.canonical_id}", "request", "record", _svx__request_offset, request.size());'])
+        else:
+            body.append(f'      req = {req_type}::{decode}({request_value});')
     else:
-        body.append(f'      svx_require_unpacked_all("{method.canonical_id}", "request", "empty record", 0, svx_payload_size(request));')
+        size = 'request.size()' if request_bytes else f'svx_payload_size({request_value})'
+        body.append(f'      svx_require_unpacked_all("{method.canonical_id}", "request", "empty record", 0, {size});')
+    if refs and not retained_refs:
+        body.append('      svx_payload_destroy(_svx__ref_values);')
     if has_response:
         body.append(f'      rsp = {rsp_type}::{initialize}(req);' if inputs else '      rsp = new();')
     for parameter in inputs:
@@ -4773,9 +5649,36 @@ def _emit_sv_core_method(method: Method, receiver: str, core_name: str, *, stati
     body.extend([f'      response = rsp.{encode}();' if has_response else
                  '      response = svx_payload_from_byte_queue(empty_bytes, "svx-inheritance", "", "application/x-svx-inheritance");',
                  ])
+    declarations = []
+    for index, (parameter, name) in enumerate(zip(refs, ref_actuals or ())):
+        if (method.ref_receiver_id is not None and parameter.direction == 'const ref'
+                and parameter.handle is not None and parameter.handle.kind == 'virtual_interface'
+                and parameter.handle.collection_binding is None):
+            alias = core_name + f'_Ref{index}'
+            aliases.append(f'    typedef {_sv_handle_value_type(parameter.handle)} {alias};')
+            declarations.append(f'const ref {alias} {name}')
+        else:
+            declarations.append(_sv_parameters(replace(method, parameters=(replace(parameter, name=name),))))
+    extra = ', ' + ', '.join(declarations) if declarations else ''
+    request_declaration = 'ref byte unsigned request[$]' if request_bytes else 'input chandle request'
     return ['', *aliases, f'    // Core operation: {method.canonical_id}',
-            f'    {"static " if static else ""}{kind} {"void " if kind == "function" else ""}{core_name}(input chandle request, inout bit ok, output chandle response, inout string error);',
+            f'    {"static " if static else ""}{kind} {"void " if kind == "function" else ""}{core_name}({request_declaration}, inout bit ok, output chandle response, inout string error{extra});',
             *body, f'    end{kind}']
+
+
+def _emit_sv_ref_receiver(method: Method, receiver: str, *, static: bool = False) -> list[str]:
+    if method.ref_receiver_id is None:
+        return []
+    from .ref_roots import receiver_method_name
+    refs = tuple(p for p in method.parameters if p.direction in {'ref', 'const ref'})
+    lines = _emit_sv_core_method(method, receiver, receiver_method_name(method), static=static,
+        ref_actuals=tuple(f'_svx__argument_{i}' for i in range(len(refs))), request_bytes=True)
+    if static:
+        return lines
+    return [line.replace('    function void ', '    virtual function void ', 1)
+            if line.startswith('    function void ') else
+            line.replace('    task ', '    virtual task ', 1) if line.startswith('    task ') else line
+            for line in lines]
 
 
 def _emit_sv_core_dispatch_case(method: Method, receiver: str, core_name: str) -> list[str]:
@@ -4807,13 +5710,77 @@ def _emit_sv_field_bindings(owners, *, occupied=None):
                     setter = _sv_core_unique_name(occupied, f'_svx__core_write_{owner.generated_name}_{field.name}')
                     declaration = (field.type_binding.sv + ' ' + alias if isinstance(codec, svtypes.SvStruct)
                                    else svtypes.sv_declaration(codec, alias))
+                    macro = 'SVX_QUEUE_FIELD_ACCESSORS' if isinstance(codec, svtypes.Queue) else 'SVX_FIELD_ACCESSORS'
                     lines.extend([f'    typedef {declaration.rstrip(";")};',
-                                  f'    `SVX_FIELD_ACCESSORS({alias}, {getter}, {setter}, this.{field.name})'])
+                                  f'    `{macro}({alias}, {getter}, {setter}, this.{field.name})'])
                     accessors = (getter, setter, alias)
                 core, dispatch = field_kernel(field, _emit_sv_field_dispatch_cases(owner, field, accessors=accessors), core_name)
                 lines.extend(core)
                 field_cases[field_id] = dispatch
     return lines, field_cases
+
+
+def _emit_sv_field_ref_helpers(owners, generated_name, *, callback_source=None):
+    """Share native holding services by field type; keep member routing explicit."""
+    import svtypes
+
+    helpers, routes, types = [], [], {}
+    entry = '_svx__capture_field'
+    context_formals = context_arguments = context_suffix = ''
+    if callback_source is not None:
+        from .ref_field_roots import entry_name, root_formals
+        entry = entry_name(callback_source)
+        context_formals, context_arguments = root_formals(callback_source)
+        context_suffix = ', ' + context_arguments
+    seen = set()
+    for owner in owners:
+        for field in owner.fields:
+            field_id = owner.canonical_id + '.' + field.name
+            if field_id in seen or field.ref_layout_json is None:
+                continue
+            seen.add(field_id)
+            codec = _codec_from_spec(field.type_binding.runtime_spec())
+
+            from .ref_layout import has_moving_elements
+            if not has_moving_elements(codec):
+                continue
+            handle_key = ((field.handle.kind, field.handle.target_type_name, field.handle.sv_type)
+                          if field.handle is not None else None)
+            key = (field.type_binding.unified_type_name, field.type_binding.sv_packer,
+                   field.ref_layout_json, handle_key)
+            if key not in types:
+                helper = f'_svx__field_{generated_name}_{field.name}'
+                if callback_source is not None:
+                    helper += '_' + callback_source.ref_capture_id.removeprefix('_svx__ref_capture_')
+                helper += '_slots'
+                parameter = Parameter('value', field.type_binding, 'ref', field.handle,
+                                      ref_layout_json=field.ref_layout_json)
+                method = Method(field_id + '@svx_ref', 'field_' + field.name, (parameter,),
+                                None, None, 'task', False, False, True)
+                body, capture = _emit_sv_ref_native_acquisition(method, parameter, field_mode=True,
+                                                                callback_source=callback_source)
+                helpers.extend(['', f'  class {helper};', *body, f'  endclass : {helper}', ''])
+                types[key] = helper, capture
+            helper, capture = types[key]
+            routes.append(f'        {json.dumps(field_id)}: {helper}::{capture}(this.{field.name}, field_id, operation, endpoint, leases{context_suffix});')
+    if not routes:
+        return [], []
+    capture = ['', f'    virtual task {entry}(',
+               '      input string field_id, input svx_field_operation operation,',
+               '      input _svx__ref_service_endpoint endpoint, input _svx__ref_service_leases leases' +
+               (', ' + context_formals if context_formals else '') + ');',
+               '      if (endpoint == null) $fatal(2, "SVX field capture requires a service endpoint");',
+               '      if (operation == null) begin',
+               '        endpoint._svx__invalidate({field_id, ": missing field path"});',
+               '        return;', '      end', '      case (field_id)', *routes,
+               '        default: endpoint._svx__invalidate({field_id, ": native field borrowing is not generated"});',
+               '      endcase', '    endtask', '']
+    return helpers, capture
+
+
+def _python_ref_entries(cls: ForeignClass) -> tuple[Method, ...]:
+    return tuple(method for method in cls.methods if cls.language == 'python'
+                 and not method.is_static and method.ref_receiver_id is not None)
 
 
 def _emit_sv_projection_invoke(
@@ -4849,6 +5816,8 @@ def _emit_sv_projection_invoke(
     lines = aliases + lines
     seen = set()
     native_methods = [(method, 'super.', cls.generated_name) for method in base_methods]
+    python_refs = _python_ref_entries(cls)
+    native_methods.extend((method, 'this.', cls.generated_name) for method in python_refs)
     native_methods.extend((method, receivers[source.canonical_id], source.generated_name)
                           for source in inherited_sv_sources for method in source.methods if not method.is_static)
     core_names = {}
@@ -4858,6 +5827,7 @@ def _emit_sv_projection_invoke(
             name = _sv_core_unique_name(occupied, requested)
             core_names[method.canonical_id] = name
             lines.extend(_emit_sv_core_method(method, receiver, name))
+            lines.extend(_emit_sv_ref_receiver(method, receiver))
             seen.add(method.canonical_id)
     invoke_start = len(lines)
     lines.extend([
@@ -4874,6 +5844,9 @@ def _emit_sv_projection_invoke(
     for method in base_methods:
         if method.timing == 'task':
             lines.extend(_emit_sv_core_dispatch_case(method, "super.", core_names[method.canonical_id]))
+    for method in python_refs:
+        if method.timing == 'task':
+            lines.extend(_emit_sv_core_dispatch_case(method, 'this.', core_names[method.canonical_id]))
     for source in inherited_sv_sources:
         for method in source.methods:
             if not method.is_static and method.timing == 'task':
@@ -4905,6 +5878,10 @@ def _emit_sv_projection_invoke(
         line for method in base_methods if method.timing == "function"
         for line in _emit_sv_core_dispatch_case(method, "super.", core_names[method.canonical_id])
     ]
+    function_cases.extend(line for method in python_refs if method.timing == 'function'
+                          for line in _emit_sv_core_dispatch_case(method, 'this.', core_names[method.canonical_id]))
+    function_cases.extend(line for method, _, _ in native_methods if not method.pure_virtual
+                          for line in _emit_sv_ref_prepare_case(method, core_names[method.canonical_id]))
     for source in inherited_sv_sources:
         function_cases.extend(line for method in source.methods if method.timing == 'function' and not method.is_static
                               for line in _emit_sv_core_dispatch_case(method, receivers[source.canonical_id], core_names[method.canonical_id]))
@@ -5080,11 +6057,33 @@ def _emit_sv_projection_class(
         natural_wrappers, natural_names = _emit_sv_natural_constructor_wrappers(
             natural_helper, cls, natural_constructor_base)
     extends = f" extends {base_type}" if base_type is not None else ""
+    field_ref_helpers, field_capture = _emit_sv_field_ref_helpers((*inherited_sv_sources, cls), generated_name)
+    field_interface = ', _svx__ref_field_owner' if field_capture else ''
+    from .ref_field_roots import emit_providers
+    root_helpers, root_captures, root_interfaces = emit_providers((*inherited_sv_sources, cls), generated_name)
+    field_ref_helpers.extend(root_helpers)
+    field_capture.extend(root_captures)
+    from .ref_roots import receiver_type
+    receiver_methods = {method.ref_receiver_id: method for owner in (*inherited_sv_sources, cls)
+                        for method in (base_methods if owner is cls else owner.methods)
+                        if method.ref_receiver_id is not None and not method.is_static}
+    receiver_methods.update((method.ref_receiver_id, method) for method in _python_ref_entries(cls))
+    receiver_interfaces = ''.join(', ' + receiver_type(method) for _, method in sorted(receiver_methods.items()))
+    from .ref_fields import emit_provider
+    field_bind_interfaces, field_bind_methods = emit_provider(cls)
+    receiver_interfaces += ''.join(', ' + interface for interface in field_bind_interfaces)
+    receiver_interfaces += ''.join(', ' + interface for interface in root_interfaces)
+    from .ref_function_fields import controller_type
+    receiver_interfaces += ''.join(', ' + controller_type(method) for method in dispatch_virtuals
+                                  if method.timing == 'function' and method.ref_capture_id is not None and not method.is_static)
     lines = [
         *natural_wrappers,
+        *field_ref_helpers,
         "",
         f"  // Generated {'AMirror' if cls.language == 'sv' else 'BProxy'} for {cls.canonical_id}.",
-        f"  class {generated_name}{extends} implements svx_dispatchable, svx_function_dispatchable;",
+        f"  class {generated_name}{extends} implements svx_dispatchable, svx_function_dispatchable{field_interface}{receiver_interfaces};",
+        *field_capture,
+        *field_bind_methods,
     ]
     context_constructor = constructor_source.constructor if constructor_source is not None else cls.constructor
     context_occupied = {field.name for owner in (cls, *inherited_sv_sources) for field in owner.fields}
@@ -5476,7 +6475,10 @@ def _emit_sv_projection_class(
         lines.extend(_emit_sv_outbound_method(method,
                      python_base=is_root_python_proxy and not method.is_static,
                      python_static=is_root_python_proxy and method.is_static,
-                     callback_boundary=callback_boundary,
+                     callback_boundary=(callback_boundary or cls.canonical_id
+                                        if cls.language == 'sv' and any(
+                                            parameter.direction in {'ref', 'const ref'} for parameter in method.parameters)
+                                        else callback_boundary),
                      reserve_receiver=direct_receiver or early_receiver_binding or (
                          is_root_sv_mirror and dynamic_sv_root and transparent_construction)))
     if cls.language == 'python' and not is_root_python_proxy:
@@ -5493,6 +6495,7 @@ def _emit_sv_projection_class(
             core_name = _sv_core_unique_name(static_occupied, requested)
             static_core_names[method.canonical_id] = core_name
             lines.extend(_emit_sv_core_method(method, f'{static_receiver}::', core_name, static=True))
+            lines.extend(_emit_sv_ref_receiver(method, f'{static_receiver}::', static=True))
         lines.extend(
             [
                 "",
@@ -5517,7 +6520,8 @@ def _emit_sv_projection_class(
         lines.extend(_emit_sv_function_invoker([
             line for method in static_methods if method.timing == "function"
             for line in _emit_sv_core_dispatch_case(method, '', static_core_names[method.canonical_id])
-        ], static=True))
+        ] + [line for method in static_methods
+             for line in _emit_sv_ref_prepare_case(method, static_core_names[method.canonical_id])], static=True))
     lines.extend(
         _emit_sv_projection_invoke(
             cls,
@@ -5555,6 +6559,41 @@ def _sv_field_declaration(field: Field) -> str:
     if not isinstance(declaration, str) or not declaration:
         raise SVXInheritanceError(f"SvTypes emitted an invalid declaration for projected field {field.name}")
     return declaration.strip().rstrip(";")
+
+
+def _emit_sv_static_dispatcher(source, *, dispatcher_name, gateway_name, instance_name,
+                               automatic_instance=True):
+    from .ref_roots import receiver_type, receiver_method_name
+    ref_methods = tuple(method for method in source.methods if method.is_static and method.ref_receiver_id is not None)
+    interfaces = (', svx_dispatchable' + ''.join(', ' + receiver_type(method) for method in ref_methods)
+                  if ref_methods else '')
+    lines = [f'  class {dispatcher_name} implements svx_static_dispatchable, svx_static_function_dispatchable{interfaces};',
+             '    function new();',
+             f'      svx_inheritance_registry::register_static({json.dumps(source.canonical_id)}, this);',
+             '    endfunction',
+             '    virtual task _svx__sv_invoke_static(string method_id, input chandle request, output bit ok, output chandle response, output string error);',
+             f'      {gateway_name}::_svx__sv_invoke_static(method_id, request, ok, response, error);', '    endtask',
+             '    virtual function void _svx__sv_invoke_static_function(string method_id, input chandle request, output bit ok, output chandle response, output string error);',
+             f'      {gateway_name}::_svx__sv_invoke_static_function(method_id, request, ok, response, error);', '    endfunction']
+    if ref_methods:
+        lines.extend([
+            '    virtual task _svx__sv_invoke(string method_id, input chandle request, output bit ok, output chandle response, output string error);',
+            '      _svx__sv_invoke_static(method_id, request, ok, response, error);', '    endtask'])
+    for method in ref_methods:
+        refs = tuple(p for p in method.parameters if p.direction in {'ref', 'const ref'})
+        name = receiver_method_name(method)
+        aliases = tuple(name + f'_Arg{i}' for i in range(len(refs)))
+        lines.extend('    typedef ' + _sv_ref_type_declaration(parameter, alias) + ';'
+                     for parameter, alias in zip(refs, aliases))
+        formals = ', '.join(f'{parameter.direction} {alias} _svx__argument_{i}'
+                            for i, (parameter, alias) in enumerate(zip(refs, aliases)))
+        kind, ending = ('task', 'endtask') if method.timing == 'task' else ('function void', 'endfunction')
+        arguments = ', '.join(f'_svx__argument_{i}' for i in range(len(refs)))
+        lines.extend([f'    virtual {kind} {name}(ref byte unsigned request[$], inout bit ok, output chandle response, inout string error, {formals});',
+                      f'      {gateway_name}::{name}(request, ok, response, error, {arguments});', f'    {ending}'])
+    lines.extend([f'  endclass : {dispatcher_name}', '',
+                  f'  {dispatcher_name} {instance_name}' + (' = new();' if automatic_instance else ';'), ''])
+    return lines
 
 
 def _emit_sv_static_gateway(
@@ -5603,6 +6642,7 @@ def _emit_sv_static_gateway(
         core_name = _sv_core_unique_name(occupied, requested)
         core_names[method.canonical_id] = core_name
         lines.extend(_emit_sv_core_method(method, f'{source_type}::', core_name, static=True))
+        lines.extend(_emit_sv_ref_receiver(method, f'{source_type}::', static=True))
     lines.extend([
         "    static task _svx__sv_invoke_static(string method_id, input chandle request, output bit ok, output chandle response, output string error);",
         "      response = null;",
@@ -5622,23 +6662,13 @@ def _emit_sv_static_gateway(
             *_emit_sv_function_invoker([
                 line for method in static_methods if method.timing == "function"
                 for line in _emit_sv_core_dispatch_case(method, '', core_names[method.canonical_id])
-            ], static=True),
+            ] + [line for method in static_methods
+                 for line in _emit_sv_ref_prepare_case(method, core_names[method.canonical_id])], static=True),
             f"  endclass : {gateway_name}",
             "",
-            f"  class {dispatcher_name} implements svx_static_dispatchable, svx_static_function_dispatchable;",
-            "    function new();",
-            f"      svx_inheritance_registry::register_static({json.dumps(source.canonical_id)}, this);",
-            "    endfunction",
-            "",
-            "    virtual task _svx__sv_invoke_static(string method_id, input chandle request, output bit ok, output chandle response, output string error);",
-            f"      {gateway_name}::_svx__sv_invoke_static(method_id, request, ok, response, error);",
-            "    endtask",
-            "    virtual function void _svx__sv_invoke_static_function(string method_id, input chandle request, output bit ok, output chandle response, output string error);",
-            f"      {gateway_name}::_svx__sv_invoke_static_function(method_id, request, ok, response, error);",
-            "    endfunction",
-            f"  endclass : {dispatcher_name}",
-            "",
-            f"  {dispatcher_name} {instance_name or source.generated_name + '_static_dispatcher'}" + (" = new();" if automatic_instance else ";"),
+            *_emit_sv_static_dispatcher(source, dispatcher_name=dispatcher_name, gateway_name=gateway_name,
+                instance_name=instance_name or source.generated_name + '_static_dispatcher',
+                automatic_instance=automatic_instance),
         ]
     )
     return lines
@@ -5901,7 +6931,7 @@ def _emit_sv_projection_helpers(
                 lines.extend(
                     _emit_sv_projection_class(
                         source.generated_name,
-                        _sv_class_reference(source),
+                        _sv_class_reference(source, for_inheritance=True),
                         source,
                         base_methods=source.methods,
                         dispatch_virtuals=_effective_virtual_methods(source, ancestors),
@@ -5919,25 +6949,8 @@ def _emit_sv_projection_helpers(
                     dispatcher_name = f"{source.generated_name}StaticDispatcher"
                     if register_startup is not None:
                         register_startup(source.generated_name + '_static_dispatcher')
-                    lines.extend(
-                        [
-                            "",
-                            f"  class {dispatcher_name} implements svx_static_dispatchable, svx_static_function_dispatchable;",
-                            "    function new();",
-                            f"      svx_inheritance_registry::register_static({json.dumps(source.canonical_id)}, this);",
-                            "    endfunction",
-                            "",
-                            "    virtual task _svx__sv_invoke_static(string method_id, input chandle request, output bit ok, output chandle response, output string error);",
-                            f"      {source.generated_name}::_svx__sv_invoke_static(method_id, request, ok, response, error);",
-                            "    endtask",
-                            "    virtual function void _svx__sv_invoke_static_function(string method_id, input chandle request, output bit ok, output chandle response, output string error);",
-                            f"      {source.generated_name}::_svx__sv_invoke_static_function(method_id, request, ok, response, error);",
-                            "    endfunction",
-                            f"  endclass : {dispatcher_name}",
-                            "",
-                            f"  {dispatcher_name} {source.generated_name}_static_dispatcher = new();",
-                        ]
-                    )
+                    lines.extend(_emit_sv_static_dispatcher(source, dispatcher_name=dispatcher_name,
+                        gateway_name=source.generated_name, instance_name=source.generated_name + '_static_dispatcher'))
                 lines.extend(_emit_sv_projection_factory(source, source.generated_name,
                     register_startup=register_startup,
                     implicit_id=not super_accepts_object_id and source.canonical_id not in deferred_mirrors))
@@ -6041,7 +7054,11 @@ def emit_sv_mirrors(manifest: Manifest, *, startup_registrations=None) -> str:
 
     lines = _generated_sv_header(manifest)
     record_types = _manifest_sv_record_types(manifest)
-    has_call_package = bool(record_types or (manifest.classes or manifest.callables) and manifest.value_types)
+    collection_typedefs = _manifest_sv_collection_typedefs(manifest)
+    from .ref_roots import emit_receiver_interfaces
+    receiver_interfaces = emit_receiver_interfaces(manifest)
+    has_call_package = bool(record_types or collection_typedefs or
+                            (manifest.classes or manifest.callables) and manifest.value_types or receiver_interfaces)
     if has_call_package:
         imported_packages = sorted(
             {
@@ -6076,7 +7093,6 @@ def emit_sv_mirrors(manifest: Manifest, *, startup_registrations=None) -> str:
                 *(f"  import {package}::*;" for package in imported_packages),
             ]
         )
-        collection_typedefs = _manifest_sv_collection_typedefs(manifest)
         for value in manifest.value_types:
             if value.source_scope is not None:
                 continue
@@ -6094,6 +7110,7 @@ def emit_sv_mirrors(manifest: Manifest, *, startup_registrations=None) -> str:
                     value.native_reference, packed=data['schema']['packed'], schema=data['schema'])
                 lines.extend(['', text])
         lines.extend("  " + declaration for declaration in collection_typedefs)
+        lines.extend(receiver_interfaces)
         for record_type in record_types:
             from .owner_records import render_call_record
             lines.extend(["", render_call_record(record_type, 1)])
@@ -6101,7 +7118,8 @@ def emit_sv_mirrors(manifest: Manifest, *, startup_registrations=None) -> str:
     from .native_handles import uses_generic_handle
     external_handle_bindings = tuple(binding for binding in _manifest_handle_bindings(manifest)
                                      if not uses_generic_handle(binding))
-    lines.extend(_emit_sv_external_handle_adapters(manifest, bindings=external_handle_bindings))
+    lines.extend(_emit_sv_external_handle_adapters(manifest, bindings=external_handle_bindings,
+                                                  import_call_records=has_call_package))
     lines.extend(emit_sv_package_callables(manifest, has_records=has_call_package,
                                           has_handles=bool(external_handle_bindings),
                                           startup_registrations=startup_registrations))
@@ -6137,7 +7155,13 @@ def emit_sv_mirrors(manifest: Manifest, *, startup_registrations=None) -> str:
                 )
         for cls in sorted(classes, key=lambda item: item.name):
             proxy_name = cls.generated_name
-            lines.extend(["", f"  // Generated SV projection for {cls.canonical_id}", f"  virtual class {proxy_name} implements svx_dispatchable, svx_function_dispatchable;", "    longint unsigned __svx_remote_object_id;"])
+            from .ref_roots import receiver_type
+            python_refs = _python_ref_entries(cls)
+            interfaces = ''.join(', ' + receiver_type(method) for method in python_refs)
+            from .ref_function_fields import controller_type
+            interfaces += ''.join(', ' + controller_type(method) for method in cls.methods
+                                  if method.timing == 'function' and method.ref_capture_id is not None and not method.is_static)
+            lines.extend(["", f"  // Generated SV projection for {cls.canonical_id}", f"  virtual class {proxy_name} implements svx_dispatchable, svx_function_dispatchable{interfaces};", "    longint unsigned __svx_remote_object_id;"])
             for field in cls.fields:
                 lines.append(f"    {_sv_field_declaration(field)};")
             lines.extend(["", "    function new(longint unsigned object_id);", "      __svx_remote_object_id = object_id;", "      svx_inheritance_registry::register_object(object_id, this);", "    endfunction"])
@@ -6163,17 +7187,28 @@ def emit_sv_mirrors(manifest: Manifest, *, startup_registrations=None) -> str:
                 )
             for method in cls.methods:
                 lines.extend(_emit_sv_outbound_method(method, python_static=method.is_static))
+            occupied = {proxy_name, *(method.name for method in cls.methods), *(field.name for field in cls.fields)}
+            ref_cores = {}
+            for method in python_refs:
+                core = _sv_core_unique_name(occupied, f'_svx__core_{proxy_name}_{method.name}')
+                ref_cores[method.canonical_id] = core
+                lines.extend(_emit_sv_core_method(method, 'this.', core))
+                lines.extend(_emit_sv_ref_receiver(method, 'this.'))
             field_core, field_cases = _emit_sv_field_bindings((cls,))
             lines.extend(field_core)
             lines.extend(["", "    virtual task _svx__sv_invoke(string method_id, input chandle request, output bit ok, output chandle response, output string error);", "      byte unsigned bytes[$];", "      int offset;", "      response = null;", "      svx_payload_to_byte_queue(request, bytes);", "      offset = 0;", "      case (method_id)"])
             for method in cls.methods:
                 if method.timing == 'task':
-                    lines.extend(_emit_sv_dispatch_case(method))
+                    lines.extend(_emit_sv_core_dispatch_case(method, 'this.', ref_cores[method.canonical_id])
+                                 if method.canonical_id in ref_cores else _emit_sv_dispatch_case(method))
             lines.extend(["        default: begin", "          ok = 0;", "          error = {\"unsupported method: \", method_id};", "        end", "      endcase", "    endtask"])
             function_cases = [
                 line for method in cls.methods if method.timing == "function"
-                for line in _emit_sv_dispatch_case(method)
+                for line in (_emit_sv_core_dispatch_case(method, 'this.', ref_cores[method.canonical_id])
+                             if method.canonical_id in ref_cores else _emit_sv_dispatch_case(method))
             ]
+            function_cases.extend(line for method in python_refs
+                                  for line in _emit_sv_ref_prepare_case(method, ref_cores[method.canonical_id]))
             for field in cls.fields:
                 function_cases.extend(field_cases[cls.canonical_id+'.'+field.name])
             lines.extend(_emit_sv_function_invoker(function_cases))
@@ -7006,9 +8041,19 @@ class _CallContract:
     timing: str = "task"
     request_schema: Any | None = dataclass_field(default=None, compare=False, repr=False)
     response_schema: Any | None = dataclass_field(default=None, compare=False, repr=False)
+    ref_task_borrows: bool = False
+    ref_root_calls: bool = False
+    ref_receiver_calls: bool = False
+    ref_lease_calls: bool = False
+    ref_root_self: bool = True
+    ref_native_fields: tuple[str, ...] = ()
+    ref_native_methods: tuple[str, ...] = ()
+    ref_native_paths: tuple[tuple[str, str, tuple[str, ...]], ...] = ()
+    ref_function_borrows: bool = False
     parameter_names: frozenset[str] = dataclass_field(init=False, compare=False, repr=False)
     request_names: frozenset[str] = dataclass_field(init=False, compare=False, repr=False)
     return_names: frozenset[str] = dataclass_field(init=False, compare=False, repr=False)
+    checked_call_signature: Any | None = dataclass_field(default=None, init=False, compare=False, repr=False)
 
     def __post_init__(self):
         self.parameter_names = frozenset(name for name, _, _ in self.parameters)
@@ -7355,7 +8400,50 @@ def register_contract(contract: dict[str, dict[str, Any]]) -> None:
         timing = signature.get("timing", "task")
         if timing not in {"task", "function"}:
             raise SVXInheritanceError(f"invalid generated timing for {method_id}")
-        signature_keys = set(signature) - {"timing"}
+        ref_task_borrows = signature.get('ref_task_borrows', False)
+        if type(ref_task_borrows) is not bool:
+            raise SVXInheritanceError(f'generated call contract {method_id} ref_task_borrows must be a boolean')
+        ref_function_borrows = signature.get('ref_function_borrows', False)
+        if type(ref_function_borrows) is not bool:
+            raise SVXInheritanceError(f'generated call contract {method_id} ref_function_borrows must be a boolean')
+        ref_root_calls = signature.get('ref_root_calls', False)
+        if type(ref_root_calls) is not bool:
+            raise SVXInheritanceError(f'generated call contract {method_id} ref_root_calls must be a boolean')
+        ref_receiver_calls = signature.get('ref_receiver_calls', False)
+        if type(ref_receiver_calls) is not bool:
+            raise SVXInheritanceError(f'generated call contract {method_id} ref_receiver_calls must be a boolean')
+        if ref_receiver_calls and not ref_root_calls:
+            raise SVXInheritanceError(f'generated call contract {method_id} ref_receiver_calls requires ref_root_calls')
+        ref_lease_calls = signature.get('ref_lease_calls', False)
+        if type(ref_lease_calls) is not bool:
+            raise SVXInheritanceError(f'generated call contract {method_id} ref_lease_calls must be a boolean')
+        if ref_lease_calls and not ref_receiver_calls:
+            raise SVXInheritanceError(f'generated call contract {method_id} ref_lease_calls requires ref_receiver_calls')
+        ref_root_self = signature.get('ref_root_self', True)
+        if type(ref_root_self) is not bool:
+            raise SVXInheritanceError(f'generated call contract {method_id} ref_root_self must be a boolean')
+        ref_native_fields = signature.get('ref_native_fields', ())
+        if (not isinstance(ref_native_fields, tuple)
+                or not all(isinstance(item, str) and item for item in ref_native_fields)
+                or len(set(ref_native_fields)) != len(ref_native_fields)
+                or ref_native_fields and not ref_root_calls):
+            raise SVXInheritanceError(f'generated call contract {method_id} ref_native_fields must be unique field IDs paired with ref_root_calls')
+        ref_native_methods = signature.get('ref_native_methods', ())
+        if (not isinstance(ref_native_methods, tuple)
+                or not all(isinstance(item, str) and item for item in ref_native_methods)
+                or len(set(ref_native_methods)) != len(ref_native_methods)
+                or ref_native_methods and not ref_root_calls):
+            raise SVXInheritanceError(f'generated call contract {method_id} ref_native_methods must be unique method IDs paired with ref_root_calls')
+        ref_native_paths = signature.get('ref_native_paths', ())
+        if (not isinstance(ref_native_paths, tuple) or any(
+                not isinstance(item, tuple) or len(item) != 3 or not isinstance(item[0], str)
+                or item[0] not in {'root', 'field'}
+                or not isinstance(item[1], str) or not item[1] or not isinstance(item[2], tuple)
+                or not item[2] or not all(isinstance(name, str) and name for name in item[2])
+                for item in ref_native_paths) or len(set(ref_native_paths)) != len(ref_native_paths)
+                or ref_native_paths and not ref_root_calls):
+            raise SVXInheritanceError(f'generated call contract {method_id} ref_native_paths must contain unique fixed member paths paired with ref_root_calls')
+        signature_keys = set(signature) - {"timing", "ref_task_borrows", "ref_function_borrows", "ref_root_calls", "ref_receiver_calls", "ref_lease_calls", "ref_root_self", "ref_native_fields", "ref_native_methods", "ref_native_paths"}
         if signature_keys not in (
             {"parameters", "request", "response"},
             {"parameters", "request", "response", "external_targets"},
@@ -7376,7 +8464,24 @@ def register_contract(contract: dict[str, dict[str, Any]]) -> None:
             _normalize_call_fields(method_id, "request", signature["request"]),
             _normalize_call_fields(method_id, "response", signature["response"]),
             timing=timing,
+            ref_task_borrows=ref_task_borrows,
+            ref_function_borrows=ref_function_borrows,
+            ref_root_calls=ref_root_calls,
+            ref_receiver_calls=ref_receiver_calls,
+            ref_lease_calls=ref_lease_calls,
+            ref_root_self=ref_root_self,
+            ref_native_fields=ref_native_fields,
+            ref_native_methods=ref_native_methods,
+            ref_native_paths=ref_native_paths,
         )
+        if ref_task_borrows and (timing != 'task' or not any(
+                direction in {'ref', 'const ref'} for _, direction, _ in normalized.parameters)):
+            raise SVXInheritanceError(f'generated call contract {method_id} ref_task_borrows requires task ref parameters')
+        if ref_function_borrows and timing != 'function':
+            raise SVXInheritanceError(f'generated call contract {method_id} ref_function_borrows requires function timing')
+        if ref_root_calls and not any(direction in {'ref', 'const ref'}
+                                      for _, direction, _ in normalized.parameters):
+            raise SVXInheritanceError(f'generated call contract {method_id} ref_root_calls requires ref parameters')
         existing = _method_contracts.get(method_id)
         if existing is not None and existing != normalized:
             raise SVXInheritanceError(f"conflicting SvTypes contract for {method_id}")
@@ -7399,7 +8504,7 @@ def _normalize_call_parameters(
             or len(parameter) != 3
             or not isinstance(parameter[0], str)
             or not parameter[0]
-            or parameter[1] not in {"input", "output", "inout"}
+            or parameter[1] not in {"input", "output", "inout", "ref", "const ref"}
             or not isinstance(parameter[2], dict)
         ):
             raise SVXInheritanceError(
@@ -7799,35 +8904,25 @@ def _call_values(
     contract: _CallContract,
     method_id: str,
     values: dict[str, Any],
+    output_requests: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Validate a full Python prototype and extract its request payload."""
+    """Extract the request and destinations from checked, scoped formals."""
 
-    expected = contract.parameter_names
-    if values.keys() != expected:
-        supplied = set(values)
-        missing = sorted(expected - supplied)
-        extra = sorted(supplied - expected)
-        details = []
-        if missing:
-            details.append("missing " + ", ".join(missing))
-        if extra:
-            details.append("unexpected " + ", ".join(extra))
-        raise TypeError(f"invalid inheritance call {method_id} arguments: " + "; ".join(details))
     request: dict[str, Any] = {}
     holders: dict[str, Any] = {}
     for name, direction, _ in contract.parameters:
-        value = _encode_vif_view(values[name])
+        if direction in {'ref', 'const ref'}:
+            continue
+        value = values[name]
         if direction == "input":
-            request[name] = value
+            request[name] = _encode_vif_view(value.value)
         elif direction == "inout":
-            holder = _copyout_holder("inout", value, where=f"inheritance argument {name}")
-            request[name] = holder.value
-            holders[name] = holder
+            request[name] = _encode_vif_view(value.value)
+            holders[name] = value
         else:
-            holder = _copyout_holder("output", value, where=f"inheritance argument {name}")
-            holders[name] = holder
+            holders[name] = value
             if name in contract.request_names:
-                request[name] = holder.value if holder._svx_copyout_is_set else []
+                request[name] = output_requests[name]
     return request, holders
 
 
@@ -7841,20 +8936,20 @@ def _consume_call_response(
     method_id: str,
     response: Any,
     holders: dict[str, Any],
+    *, decode_copyout: bool = True,
 ) -> Any:
     result = None
     for name, _ in contract.response_fields:
         value = _record_field(response, name)
-        value = _decode_vif_view(value)
         if _is_call_return_field(contract, name):
-            result = value
+            result = _decode_vif_view(value)
         else:
             holder = holders.get(name)
             if holder is None:
                 raise SVXInheritanceError(
                     f"inheritance response {method_id} supplied unexpected copy-out {name!r}"
                 )
-            holder.value = value
+            holder.value = _decode_vif_view(value) if decode_copyout else value
     return result
 
 
@@ -7922,15 +9017,28 @@ def _release_record_identity(value: Any, session: Any) -> None:
         remove(object_id)
 
 
-def invoke_sv(object_id: int, method_id: str, values: dict[str, Any]):
-    """Invoke an SV method using its generated SvTypes request/response records."""
+def _exchange_sv_call(contract, method_id, values, output_requests, exchange, prepare_refs=None, receiver_id=None):
+    from ._ref_outbound import arguments, root_route, lease_route
+    from .ref_policy import require_argument_refs
+    require_argument_refs(contract, method_id, values)
+    route = root_route(contract, method_id, values, receiver_id)
+    if route is not None:
+        bind = getattr(route, 'bind', None)
+        if bind is None:
+            return _exchange_sv_values(contract, method_id, values, output_requests, route)
+        with bind(contract, values, prepare_refs):
+            return _exchange_sv_values(contract, method_id, values, output_requests, route)
+    route = lease_route(contract, method_id, values, receiver_id)
+    if route is not None:
+        with route.bind(contract, values, prepare_refs):
+            return _exchange_sv_values(contract, method_id, values, output_requests, route)
+    with arguments(contract, method_id, values, prepare_refs) as prefix:
+        return _exchange_sv_values(contract, method_id, values, output_requests,
+                                   lambda request: exchange(prefix + request))
 
-    contract = _method_contracts.get(method_id)
-    if not isinstance(contract, _CallContract):
-        raise SVXInheritanceError(
-            f"no generated call-record contract registered for {method_id}"
-        )
-    request_values, holders = _call_values(contract, method_id, values)
+
+def _exchange_sv_values(contract, method_id, values, output_requests, exchange):
+    request_values, holders = _call_values(contract, method_id, values, output_requests)
     request_schema = _contract_schema(contract, method_id, "request")
     if request_schema is None:
         if request_values:
@@ -7941,7 +9049,7 @@ def invoke_sv(object_id: int, method_id: str, values: dict[str, Any]):
             request_schema,
             _record_value(request_schema, contract.request_fields, request_values),
         )
-    payload = call_sv(object_id, method_id, request)
+    payload = exchange(request)
     response_schema = _contract_schema(contract, method_id, "response")
     if response_schema is None:
         if payload:
@@ -7951,39 +9059,110 @@ def invoke_sv(object_id: int, method_id: str, values: dict[str, Any]):
         return None
     response = _unpack_call_record(response_schema, payload)
     _validate_record_fields(response, contract.response_fields, schema=response_schema)
-    return _consume_call_response(contract, method_id, response, holders)
+    return _consume_call_response(contract, method_id, response, holders, decode_copyout=False)
+
+
+def _checked_call_signature(contract, method_id):
+    import svtypes
+
+    if contract.checked_call_signature is None:
+        parameters = []
+        for name, direction, spec in contract.parameters:
+            identity = spec.get('svtypes')
+            if identity is None:
+                identity = _legacy_python_spec(spec['python'], f'{method_id}.{name}')['svtypes']
+            annotation = svtypes.type_spec_from_identity(identity, location=f'{method_id}.{name}')
+            marker = {'input': svtypes.Input, 'output': svtypes.Output, 'inout': svtypes.Inout,
+                      'ref': svtypes.Ref, 'const ref': svtypes.Ref}[direction]
+            parameters.append(inspect.Parameter(name, inspect.Parameter.POSITIONAL_ONLY,
+                                                annotation=marker[annotation]))
+        contract.checked_call_signature = inspect.Signature(parameters)
+    return contract.checked_call_signature
+
+
+def _checked_sv_call_gateway(method_id):
+    """Expose the declared directions before indexed actuals are evaluated."""
+    import svtypes
+
+    def decorate(function):
+        contract = _method_contracts[method_id]
+        declared = tuple(_checked_call_signature(contract, method_id).parameters.values())
+        signature = inspect.signature(function)
+        parameters = list(signature.parameters.values())
+        offset = len(parameters) - len(declared)
+        if offset not in {0, 1}:
+            raise SVXInheritanceError(f'{method_id}: generated Python prototype does not match its contract')
+        for index, parameter in enumerate(declared, offset):
+            parameters[index] = parameters[index].replace(annotation=parameter.annotation)
+        function.__signature__ = signature.replace(parameters=parameters)
+        return svtypes.checked_call_gateway(function)
+
+    return decorate
+
+
+def _invoke_sv_call(method_id, values, exchange, prepare_refs=None, receiver_id=None):
+    """Apply the public SvTypes direction contract around the wire exchange."""
+    import svtypes
+    from .declarations import Inout, Output
+
+    contract = _method_contracts.get(method_id)
+    if not isinstance(contract, _CallContract):
+        raise SVXInheritanceError(
+            f"no generated call-record contract registered for {method_id}"
+        )
+    if values.keys() != contract.parameter_names:
+        supplied = set(values)
+        missing = sorted(contract.parameter_names - supplied)
+        extra = sorted(supplied - contract.parameter_names)
+        details = [*(('missing ' + ', '.join(missing),) if missing else ()),
+                   *(('unexpected ' + ', '.join(extra),) if extra else ())]
+        raise TypeError(f"invalid inheritance call {method_id} arguments: " + '; '.join(details))
+    actuals, legacy, output_requests = {}, [], {}
+    _checked_call_signature(contract, method_id)
+    for name, direction, spec in contract.parameters:
+        actual = values[name]
+        if direction in {'output', 'inout'} and isinstance(actual, (Output, Inout)):
+            holder = _copyout_holder(direction, actual, where=f'inheritance argument {name}')
+            actual = _svtypes_codec(spec)
+            if holder._svx_copyout_is_set:
+                svtypes.write_value(actual, _encode_vif_view(holder.value))
+            legacy.append((holder, actual))
+        elif direction == 'input':
+            actual = _encode_vif_view(actual)
+        actuals[name] = actual
+        if direction == 'output' and name in contract.request_names:
+            output_requests[name] = svtypes.read_value(actual)
+
+    def execute(*formals):
+        return _exchange_sv_call(contract, method_id,
+                                 dict(zip((name for name, _, _ in contract.parameters), formals)),
+                                 output_requests, exchange, prepare_refs, receiver_id)
+
+    execute.__signature__ = contract.checked_call_signature
+    try:
+        with svtypes.checked_library_sources(__file__):
+            result = svtypes.run_checked(execute, *(actuals[name] for name, _, _ in contract.parameters))
+    except (TypeError, ValueError) as error:
+        error.add_note(f'in SVX call {method_id}')
+        raise
+    for holder, variable in legacy:
+        holder.value = _decode_vif_view(svtypes.read_value(variable))
+    return result
+
+
+def invoke_sv(object_id: int, method_id: str, values: dict[str, Any]):
+    """Invoke an SV method using the public SvTypes parameter directions."""
+    from . import _native
+    return _invoke_sv_call(method_id, values, lambda request: call_sv(object_id, method_id, request),
+                           lambda: _native.inheritance_call_sv(object_id, method_id + '@svx_ref_prepare', b'', function=True),
+                           receiver_id=object_id)
 
 
 def invoke_sv_static(class_id: str, method_id: str, values: dict[str, Any]):
-    """Invoke a static SV method through generated SvTypes call records."""
-
-    contract = _method_contracts.get(method_id)
-    if not isinstance(contract, _CallContract):
-        raise SVXInheritanceError(
-            f"no generated call-record contract registered for {method_id}"
-        )
-    request_values, holders = _call_values(contract, method_id, values)
-    request_schema = _contract_schema(contract, method_id, "request")
-    if request_schema is None:
-        if request_values:
-            raise TypeError(f"method {method_id} has a void request")
-        request = b""
-    else:
-        request = _pack_call_record(
-            request_schema,
-            _record_value(request_schema, contract.request_fields, request_values),
-        )
-    payload = call_sv_static(class_id, method_id, request)
-    response_schema = _contract_schema(contract, method_id, "response")
-    if response_schema is None:
-        if payload:
-            raise SVXInheritanceError(
-                f"void inheritance method {method_id} returned a payload"
-            )
-        return None
-    response = _unpack_call_record(response_schema, payload)
-    _validate_record_fields(response, contract.response_fields, schema=response_schema)
-    return _consume_call_response(contract, method_id, response, holders)
+    """Invoke a static SV method through the same checked parameter path."""
+    from . import _native
+    return _invoke_sv_call(method_id, values, lambda request: call_sv_static(class_id, method_id, request),
+                           lambda: _native.inheritance_call_sv_static(class_id, method_id + '@svx_ref_prepare', b'', function=True))
 
 
 def encode_constructor(class_id: str, values: dict[str, Any]) -> bytes:
@@ -8019,7 +9198,60 @@ def dispatch_python_call(
     return _dispatch_python_call(object_id, method_id, payload)
 
 
-def _dispatch_python_call(object_id: int, method_id: str, payload: bytes) -> bytes:
+def _checked_bridge_sources(instance):
+    sources = [Path(__file__).resolve().parent]
+    packages = ('svx_mirror', 'svx_py', 'svx_vif')
+    for name in packages:
+        module = sys.modules.get(name)
+        if module is None:
+            # Resolve namespace locations without running package/user code.
+            # The first generated import can occur inside the checked body.
+            spec = importlib.util.find_spec(name)
+            paths = (spec.submodule_search_locations or ()) if spec is not None else ()
+        else:
+            paths = getattr(module, '__path__', ())
+        for path in paths:
+            # Trust only reserved generated packages, never their user root.
+            root = Path(path).resolve().parent
+            sources.extend(candidate for package in packages
+                           if (candidate := root / package).is_dir())
+    if instance is not None:
+        for base in type(instance).__mro__:
+            if (base.__module__.startswith(('svx_mirror.', 'svx_py.'))
+                    and '__svx_foreign_class_id__' in base.__dict__):
+                sources.append(Path(inspect.getfile(base)).resolve())
+    return tuple(dict.fromkeys(sources))
+
+
+def _uses_checked_parameter_contract(function):
+    import svtypes
+
+    if not (inspect.isfunction(function) or inspect.ismethod(function)):
+        return False
+    marker_type = type(svtypes.Ref[Any])
+    annotations = inspect.get_annotations(function, eval_str=True)
+    return any(isinstance(annotation, marker_type) or svtypes.is_materializable_type(annotation)
+               for name, annotation in annotations.items() if name != 'return')
+
+
+def _check_callback_directions(function, contract, method_id):
+    import svtypes
+
+    annotations = inspect.get_annotations(function, eval_str=True)
+    marker_type = type(svtypes.Ref[Any])
+    for name, direction, _ in contract.parameters:
+        annotation = annotations.get(name)
+        declared = (annotation.direction if isinstance(annotation, marker_type) else
+                    'input' if svtypes.is_materializable_type(annotation) else None)
+        expected = 'ref' if direction == 'const ref' else direction
+        if declared != expected:
+            raise SVXInheritanceError(
+                f'{method_id}.{name}: Python parameter direction is {declared or "undeclared"}; '
+                f'SV requires {direction}')
+
+
+def _dispatch_python_call(object_id: int, method_id: str, payload: bytes, *, ref_bindings=None,
+                          checked_body=False) -> bytes:
     if method_id.startswith(_NATURAL_CONSTRUCTOR_PREFIX):
         from .callback_context import blocking_operations_disallowed
         with blocking_operations_disallowed("executing synchronous cross-language construction"):
@@ -8076,35 +9308,6 @@ def _dispatch_python_call(object_id: int, method_id: str, payload: bytes) -> byt
             raise SVXInheritanceError(f"no Python base portion registered for {class_id}")
         descriptor = inspect.getattr_static(base_class, method_name)
         base_method = descriptor.__get__(instance, base_class)
-    request_schema = _contract_schema(contract, method_id, "request")
-    if request_schema is None:
-        if payload:
-            raise SVXInheritanceError(
-                f"void inheritance request {method_id} contains data"
-            )
-        request_values: dict[str, Any] = {}
-    else:
-        request = _unpack_call_record(request_schema, payload)
-        _validate_record_fields(request, contract.request_fields, schema=request_schema)
-        request_values = {
-            name: _decode_vif_view(_record_field(request, name))
-            for name, _ in contract.request_fields
-        }
-    from .declarations import Inout, Output
-
-    arguments: list[Any] = []
-    holders: dict[str, Any] = {}
-    for name, direction, _ in contract.parameters:
-        if direction == "input":
-            arguments.append(request_values[name])
-        elif direction == "inout":
-            holder = Inout(request_values[name])
-            holders[name] = holder
-            arguments.append(holder)
-        else:
-            holder = Output()
-            holders[name] = holder
-            arguments.append(holder)
     foreign_dispatch = getattr(instance, "__svx_dispatch_foreign__", None)
     callback_method = None
     if instance is not None and not python_base:
@@ -8119,15 +9322,82 @@ def _dispatch_python_call(object_id: int, method_id: str, payload: bytes) -> byt
                 raise SVXInheritanceError(f"no Python callback portion registered for {portion_id}")
             callback_method = inspect.getattr_static(portion_class, method_name).__get__(instance, portion_class)
     if python_static:
-        result = static_method(*arguments)
+        target = static_method
     elif python_base:
-        result = base_method(*arguments)
+        target = base_method
     elif callback_method is not None:
-        result = callback_method(*arguments)
+        target = callback_method
     elif foreign_dispatch:
-        result = foreign_dispatch(method_name, *arguments)
+        source = getattr(type(instance), '__svx_foreign_python_class__', None)
+        target = (inspect.getattr_static(source, method_name).__get__(instance, source)
+                  if isinstance(source, type) and isinstance(instance, source) else None)
+        if target is not None and ref_bindings is None and not _uses_checked_parameter_contract(target):
+            target = None
+        if target is None and ref_bindings is not None:
+            raise SVXInheritanceError('Ref callback requires a concrete checked method, not dynamic foreign dispatch')
     else:
-        result = getattr(instance, method_name)(*arguments)
+        target = getattr(instance, method_name)
+    checked_formals = ref_bindings is not None or (target is not None and _uses_checked_parameter_contract(target))
+    if checked_formals:
+        _check_callback_directions(target, contract, method_id)
+    request_schema = _contract_schema(contract, method_id, "request")
+    if request_schema is None:
+        if payload:
+            raise SVXInheritanceError(
+                f"void inheritance request {method_id} contains data"
+            )
+        request_values: dict[str, Any] = {}
+    else:
+        request = _unpack_call_record(request_schema, payload)
+        _validate_record_fields(request, contract.request_fields, schema=request_schema)
+        request_values = {
+            name: (_record_field(request, name) if checked_formals else
+                   _decode_vif_view(_record_field(request, name)))
+            for name, _ in contract.request_fields
+        }
+    from .declarations import Inout, Output
+
+    arguments: list[Any] = []
+    holders: dict[str, Any] = {}
+    for name, direction, spec in contract.parameters:
+        if checked_formals:
+            import svtypes
+
+            if direction in {'ref', 'const ref'}:
+                if ref_bindings is None:
+                    raise SVXInheritanceError(f'{method_id}.{name}: Ref callback requires a live SV binding')
+                arguments.append(ref_bindings[name])
+            elif direction == 'input':
+                arguments.append(request_values[name])
+            else:
+                formal = _svtypes_codec(spec)
+                if direction == 'inout':
+                    svtypes.write_value(formal, request_values[name])
+                arguments.append(formal)
+                holders[name] = formal
+        elif direction == "input":
+            arguments.append(request_values[name])
+        elif direction == "inout":
+            holder = Inout(request_values[name])
+            holders[name] = holder
+            arguments.append(holder)
+        else:
+            holder = Output()
+            holders[name] = holder
+            arguments.append(holder)
+    if checked_formals:
+        import svtypes
+
+        with svtypes.checked_library_sources(*_checked_bridge_sources(instance)):
+            result = svtypes.run_checked(target, *arguments)
+    elif checked_body or (contract.timing == 'function' and target is not None):
+        import svtypes
+
+        with svtypes.checked_library_sources(*_checked_bridge_sources(instance)):
+            result = (svtypes.run_checked(target, *arguments) if target is not None else
+                      svtypes.run_checked(foreign_dispatch, method_name, *arguments))
+    else:
+        result = target(*arguments) if target is not None else foreign_dispatch(method_name, *arguments)
     response_schema = _contract_schema(contract, method_id, "response")
     if response_schema is None:
         if result is not None:
@@ -8144,6 +9414,9 @@ def _dispatch_python_call(object_id: int, method_id: str, payload: bytes) -> byt
             response_values[name] = result
             continue
         holder = holders[name]
+        if checked_formals:
+            response_values[name] = svtypes.read_value(holder)
+            continue
         if not holder._svx_copyout_is_set:
             raise SVXInheritanceError(
                 f"inheritance method {method_id} did not assign {name!r}"
