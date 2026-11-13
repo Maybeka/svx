@@ -166,6 +166,32 @@ $finish;
 [基础启动示例](../examples/milestone_1_basic)。输出应显示 SV 侧时间在
 `svx.delay(1.5, "ns")` 后推进。
 
+### 2.1 读取仿真器信息和命令行配置
+
+运行原来的仿真程序时直接追加参数，例如：
+
+```sh
+./simv +COUNT=008 '+TEXT=hello world' +FLAG
+```
+
+在由 SVX 加载的 Python 模块或用例中读取：
+
+```python
+info = svx.simulator_info()
+print(info.product, info.version)
+
+raw_count = svx.plusargs.COUNT
+count = 100 if raw_count is None else int(raw_count)
+text = svx.plusargs['TEXT']
+enabled = svx.plusargs.FLAG is not None
+```
+
+plusargs 首次访问时一次性解析，返回原始字符串或真正的 `None`，类型转换交给
+Python。存在但无值的 `+FLAG` 返回空字符串，因此不要用字符串真假判断参数
+是否存在。运行库需包含直接 VPI 支持，不需要增加 SV 包装函数或系统任务。
+完整匹配、重复参数和缓存规则见
+[API 参考](SVX_API_REFERENCE.md#simulator-information-and-plusargs)。
+
 ## 3. 使用仿真器拥有的 Python 原语
 
 Python 已在一个 SVX 执行上下文内时，以下原语通过 DPI 返回 SV，再由 SV 恢复

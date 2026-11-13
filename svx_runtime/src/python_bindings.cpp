@@ -13,6 +13,7 @@
 #include "svx/process.hpp"
 #include "svx/python_runtime.hpp"
 #include "svx/signal.hpp"
+#include "svx/simulator_vpi.hpp"
 #include "svx/sv_dpi.hpp"
 
 namespace {
@@ -116,6 +117,35 @@ PyObject *raise_cancellation(PyThreadState *thread_state) {
 
 PyObject *py_waveform_available(PyObject *, PyObject *) {
   return PyBool_FromLong(svx::runtime_ready() && svx::dpi::waveform_available());
+}
+
+PyObject *py_simulator_info(PyObject *, PyObject *) {
+  const auto state = svx::runtime_state();
+  if (svx::runtime_idle_thread_state() == nullptr ||
+      state == svx::RuntimeState::Uninitialized || state == svx::RuntimeState::Stopped) {
+    PyErr_SetString(g_context_error ? g_context_error : PyExc_RuntimeError,
+                   "svx.simulator_info() requires an initialized simulator-owned thread");
+    return nullptr;
+  }
+  _svx__vlog_info info{};
+  const int status = _svx__vpi_get_vlog_info(&info);
+  if (status != 1) {
+    PyErr_SetString(PyExc_RuntimeError, status == -5
+        ? "Simulator information requires libsvx built with VPI headers; rebuild the native runtime"
+        : "vpi_get_vlog_info failed to provide valid simulator information");
+    return nullptr;
+  }
+  PyObject *arguments = PyTuple_New(info.argc);
+  if (arguments == nullptr) return nullptr;
+  for (int index = 0; index < info.argc; ++index) {
+    PyObject *argument = PyUnicode_DecodeFSDefault(info.argv[index]);
+    if (argument == nullptr) {
+      Py_DECREF(arguments);
+      return nullptr;
+    }
+    PyTuple_SET_ITEM(arguments, index, argument);
+  }
+  return Py_BuildValue("ssN", info.product, info.version, arguments);
 }
 
 PyObject *py_waveform_state(PyObject *, PyObject *) {
@@ -911,6 +941,7 @@ PyObject *py_channel_try_get_payload(PyObject *, PyObject *args) {
 }
 
 PyMethodDef methods[] = {
+    {"simulator_info", py_simulator_info, METH_NOARGS, "Return VPI product, version and original arguments"},
     {"waveform_available", py_waveform_available, METH_NOARGS, "Query optional waveform support"},
     {"waveform_state", py_waveform_state, METH_NOARGS, "Return waveform recording state"},
     {"waveform_begin", py_waveform_begin, METH_VARARGS, "Begin a waveform recording"},

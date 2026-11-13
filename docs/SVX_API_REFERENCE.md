@@ -9,6 +9,8 @@ The following names exported from `svx` are stable:
 - registration: `export`, `test`, `list_exports`;
 - simulator services: `display`, `delay`, `fork_join`, `fork_join_any`, and
   `fork_join_none`;
+- simulator metadata and command-line configuration: `SimulatorInfo`,
+  `simulator_info`, and `plusargs`;
 - process handles: `ProcessGroup` and `ProcessStatus`, including `status()`,
   `await_()`, `kill()`, and `kill_running()`;
 - channels: `Payload`, `Channel`, `channel`, the typed role classes, and their
@@ -29,7 +31,7 @@ The following names exported from `svx` are stable:
   `SVXRemoteError`, `SVXSignalError`, `FATAL`, `REPORT`, `set_exception_policy`,
   `get_exception_policy`, and package metadata `__version__`.
 
-Simulator-facing operations require an active SVX execution context. Handles
+Timing, process, channel, and hierarchy operations require an active SVX execution context. Handles
 from a stopped session are stale. Typed values cross the boundary only through
 public SvTypes descriptors and codecs.
 SVX requires SvTypes `>=1.4.2,<2.0.0` and its callable public TypeSpec
@@ -190,6 +192,41 @@ representation; unknown or incompatible handles fail rather than constructing
 an object with a reinterpreted pointer. Per-ancestor constructor records are
 private generated transport, not a user-facing constructor API. Qualified
 alternating chains, including Python-root chains, use the integrated source path.
+
+## Simulator Information and Plusargs
+
+`svx.simulator_info()` returns a frozen `SimulatorInfo` object with `product`,
+`version`, `argv` (a tuple of original simulator arguments), and `argc`.
+The first query calls the C VPI service in `libsvx`; later queries return the
+cached object. It does not create a system task or call back into SV.
+The runtime must be built with VPI headers. Query it while SVX is loading a
+module or executing Python in the simulator; importing `svx` alone is lazy and
+does not query VPI. Access from an SVX Python callback is marshalled to the
+simulator thread when necessary.
+
+`svx.plusargs` reads this argument snapshot and parses all `+NAME[=VALUE]`
+arguments on its first lookup. Both attribute and bracket access return exactly
+`str` or `None`; there is no automatic numeric conversion or typed suffix API.
+
+```python
+info = svx.simulator_info()
+print(info.product, info.version)
+
+raw_count = svx.plusargs.COUNT
+count = 100 if raw_count is None else int(raw_count)
+text = svx.plusargs['TEXT']
+enabled = svx.plusargs.FLAG is not None
+assert svx.plusargs.MISSING is None
+```
+
+Names are case-sensitive and matched exactly. `+FLAG` and `+FLAG=` both produce
+the empty string, not `None`; use `is not None` or `'FLAG' in svx.plusargs` for
+presence. Values preserve whitespace, leading zeros, and embedded `=` or `+`.
+For repeated names, the first occurrence wins. Brackets also support names that
+are not Python identifiers, such as `svx.plusargs['trace.depth']`. Internal Python
+attribute names remain accessible through brackets as well. The collection is
+read-only; iteration yields names. Neither `sys.argv` nor the SV plusargs system
+functions are used, and failed initial queries do not cache an empty result.
 
 ## Hierarchical Signal Access
 

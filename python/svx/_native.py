@@ -8,6 +8,10 @@ def display(message: str) -> None:
     _native().display(str(message))
 
 
+def simulator_info() -> tuple[str, str, tuple[str, ...]]:
+    return _native().simulator_info()
+
+
 def waveform_available() -> bool:
     return bool(_native().waveform_available())
 

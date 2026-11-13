@@ -69,6 +69,7 @@ packages = ["svx"]
   "svx_runtime/include/svx/python_runtime.hpp",
   "svx_runtime/include/svx/signal.hpp",
   "svx_runtime/include/svx/signal_vpi.hpp",
+  "svx_runtime/include/svx/simulator_vpi.hpp",
   "svx_runtime/include/svx/sv_dpi.hpp",
 ]
 "share/svx/svx_runtime/src" = [
@@ -79,6 +80,8 @@ packages = ["svx"]
   "svx_runtime/src/signal.cpp",
   "svx_runtime/src/signal_dpi.cpp",
   "svx_runtime/src/signal_vpi_stub.cpp",
+  "svx_runtime/src/simulator_dpi.cpp",
+  "svx_runtime/src/simulator_vpi_stub.cpp",
   "svx_runtime/src/sv_dpi.cpp",
   "svx_runtime/src/svx.cpp",
 ]

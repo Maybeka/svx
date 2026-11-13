@@ -33,7 +33,7 @@ find_path(SVX_VPI_INCLUDE_DIR vpi_user.h
 )
 
 if(SVX_VPI_INCLUDE_DIR)
-  target_sources(svx PRIVATE svx_runtime/src/signal_dpi.cpp)
+  target_sources(svx PRIVATE svx_runtime/src/signal_dpi.cpp svx_runtime/src/simulator_dpi.cpp)
   target_include_directories(svx PRIVATE "${SVX_VPI_INCLUDE_DIR}")
   target_compile_definitions(svx PRIVATE SVX_HAS_DIRECT_VPI=1)
 else()
@@ -43,8 +43,8 @@ else()
       "set SVX_SIMULATOR_INCLUDE_DIR")
   endif()
   message(STATUS
-    "SVX direct VPI service is unavailable; hierarchical signal access is disabled")
-  target_sources(svx PRIVATE svx_runtime/src/signal_vpi_stub.cpp)
+    "SVX direct VPI service is unavailable; signal access and simulator information are disabled")
+  target_sources(svx PRIVATE svx_runtime/src/signal_vpi_stub.cpp svx_runtime/src/simulator_vpi_stub.cpp)
   target_compile_definitions(svx PRIVATE SVX_HAS_DIRECT_VPI=0)
 endif()
 

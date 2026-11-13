@@ -49,6 +49,8 @@ from .declarations import (
 )
 from .signal import Signal, SignalSubscription, declare_signal
 from .runtime import RuntimeState, state as runtime_state
+from .simulator import SimulatorInfo, simulator_info
+from ._plusargs import plusargs
 from . import waveform
 
 __all__ = [
@@ -75,6 +77,7 @@ __all__ = [
     "Output",
     "Task",
     "RuntimeState",
+    "SimulatorInfo",
     "Channel",
     "ConfigChannel",
     "MonChannel",
@@ -100,11 +103,13 @@ __all__ = [
     "manifest_from_declarations",
     "mon_channel",
     "publish_object",
+    "plusargs",
     "req_channel",
     "reqrsp_channel",
     "rsp_channel",
     "runtime_state",
     "set_exception_policy",
+    "simulator_info",
     "sv_class_handle",
     "sv_mirror",
     "test",
