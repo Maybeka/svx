@@ -2,6 +2,36 @@
   "artifacts": [
     {
       "language": "python",
+      "module": "svx_audits",
+      "path": "python/svx_audits/__init__.py",
+      "sha256": "d9b2c28f557e437be804a2728647bed0a76699481506a758f933b479b7c1862b"
+    },
+    {
+      "language": "python",
+      "module": "svx_audits.svx_py",
+      "path": "python/svx_audits/svx_py/__init__.py",
+      "sha256": "d9b2c28f557e437be804a2728647bed0a76699481506a758f933b479b7c1862b"
+    },
+    {
+      "language": "python",
+      "module": "svx_audits.svx_py.examples",
+      "path": "python/svx_audits/svx_py/examples/__init__.py",
+      "sha256": "d9b2c28f557e437be804a2728647bed0a76699481506a758f933b479b7c1862b"
+    },
+    {
+      "language": "python",
+      "module": "svx_audits.svx_py.examples.python_owned_inheritance",
+      "path": "python/svx_audits/svx_py/examples/python_owned_inheritance/__init__.py",
+      "sha256": "d9b2c28f557e437be804a2728647bed0a76699481506a758f933b479b7c1862b"
+    },
+    {
+      "language": "python",
+      "module": "svx_audits.svx_py.examples.python_owned_inheritance.base_monitor",
+      "path": "python/svx_audits/svx_py/examples/python_owned_inheritance/base_monitor.py",
+      "sha256": "468a721845413f1e3d42a5e86bdfc169b61048814e64c79e33081979f9f8b285"
+    },
+    {
+      "language": "python",
       "module": "svx_bootstrap",
       "path": "python/svx_bootstrap.py",
       "sha256": "389e0851daf18ca18cebe320c265a2d5b5e05ec79ae53d359a46e40bb8cbc9dd"
@@ -46,12 +76,12 @@
       "language": "python",
       "module": "svx_support.svx_py.examples.python_owned_inheritance.base_monitor",
       "path": "python/svx_support/svx_py/examples/python_owned_inheritance/base_monitor.py",
-      "sha256": "bb746fe8d55bfec881e0fd90d4c48325fb5ec4137fb29f5356fca67b68389e23"
+      "sha256": "9f456d159b1079090a0a5cbb486e86908706aef7152c79c495ae97431923ed1b"
     },
     {
       "language": "systemverilog",
       "path": "inheritance_mirrors.sv",
-      "sha256": "fb50b688394546168c6e0eb87679a6d2a491ca31945ef7874d514d0668e0a8c6"
+      "sha256": "9729ccef4db772be69bf583561ab1048cb718036a77cecb4238af86256fe43ea"
     }
   ],
   "callables": [

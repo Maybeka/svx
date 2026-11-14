@@ -2,6 +2,54 @@
   "artifacts": [
     {
       "language": "python",
+      "module": "svx_audits",
+      "path": "python/svx_audits/__init__.py",
+      "sha256": "d9b2c28f557e437be804a2728647bed0a76699481506a758f933b479b7c1862b"
+    },
+    {
+      "language": "python",
+      "module": "svx_audits.svx_py",
+      "path": "python/svx_audits/svx_py/__init__.py",
+      "sha256": "d9b2c28f557e437be804a2728647bed0a76699481506a758f933b479b7c1862b"
+    },
+    {
+      "language": "python",
+      "module": "svx_audits.svx_py.examples",
+      "path": "python/svx_audits/svx_py/examples/__init__.py",
+      "sha256": "d9b2c28f557e437be804a2728647bed0a76699481506a758f933b479b7c1862b"
+    },
+    {
+      "language": "python",
+      "module": "svx_audits.svx_py.examples.foreign_handles",
+      "path": "python/svx_audits/svx_py/examples/foreign_handles/__init__.py",
+      "sha256": "d9b2c28f557e437be804a2728647bed0a76699481506a758f933b479b7c1862b"
+    },
+    {
+      "language": "python",
+      "module": "svx_audits.svx_py.examples.foreign_handles.python_api",
+      "path": "python/svx_audits/svx_py/examples/foreign_handles/python_api.py",
+      "sha256": "83b5cdf4395793c428f62858366a2e260a5e4af6c12658a1155819cb8d370908"
+    },
+    {
+      "language": "python",
+      "module": "svx_audits.svx_vif",
+      "path": "python/svx_audits/svx_vif/__init__.py",
+      "sha256": "d9b2c28f557e437be804a2728647bed0a76699481506a758f933b479b7c1862b"
+    },
+    {
+      "language": "python",
+      "module": "svx_audits.svx_vif.example_bus_if",
+      "path": "python/svx_audits/svx_vif/example_bus_if/__init__.py",
+      "sha256": "d9b2c28f557e437be804a2728647bed0a76699481506a758f933b479b7c1862b"
+    },
+    {
+      "language": "python",
+      "module": "svx_audits.svx_vif.example_bus_if.master",
+      "path": "python/svx_audits/svx_vif/example_bus_if/master.py",
+      "sha256": "09603a6feb4da6e237afa33079008652c07447fdafd0861704d4c3f520322382"
+    },
+    {
+      "language": "python",
       "module": "svx_bootstrap",
       "path": "python/svx_bootstrap.py",
       "sha256": "f0e9e9220de96f4608e2131e05c56b86a420b3d6e671a35eeb230ae4cd68c636"
@@ -46,7 +94,7 @@
       "language": "python",
       "module": "svx_support.svx_py.examples.foreign_handles.python_api",
       "path": "python/svx_support/svx_py/examples/foreign_handles/python_api.py",
-      "sha256": "b0375486f8d15839a74ab076f3cefe8c41a18247ecab9d681ed7dd39d965238b"
+      "sha256": "6a65fe1b5c79d5f772410a11f4dbaf00e898491afdc9dd5a881cdf579cc6f7c8"
     },
     {
       "language": "python",
@@ -64,7 +112,7 @@
       "language": "python",
       "module": "svx_support.svx_vif.example_bus_if.master",
       "path": "python/svx_support/svx_vif/example_bus_if/master.py",
-      "sha256": "1cfcb13d74cccdc3ab38fb693e39660490b2e3a307b9be1a93c489cc36d0fc7b"
+      "sha256": "c5dd1fa66d5d847091cc97c765bf6f3cd5dc835ba31b86d49148bbee2fed6e6e"
     },
     {
       "language": "python",
@@ -87,7 +135,7 @@
     {
       "language": "systemverilog",
       "path": "mirrors.sv",
-      "sha256": "10b883cda5aa824f33bc397a65cb48cedc679e9b5144dceb9b64b89fa85b4bb5"
+      "sha256": "469db67a1816571237c33ff2932927be17ddf676a909c616e1161a3f1a279651"
     }
   ],
   "callables": [

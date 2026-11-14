@@ -21,6 +21,8 @@ def baseline_text(sources):
 
 @measured('Manual-edit snapshot validation')
 def protect_baseline(output_dir, inventory, sources, obsolete, *, overwrite=False):
+    if overwrite:
+        return
     path = Path(output_dir)/baseline_name(inventory)
     if not path.exists():
         if not overwrite:

@@ -44,7 +44,8 @@ endpackage''', encoding='utf-8')
 
 def import_generated(output, code):
     env = dict(os.environ, PYTHONDONTWRITEBYTECODE='1', PYTHONPATH=os.pathsep.join([
-        str(output / 'python'), str(Path(svtypes.__file__).resolve().parents[1])]))
+        str(output / 'python'), str(Path(svtypes.__file__).resolve().parents[1]),
+        str(Path(__file__).resolve().parents[2] / 'python')]))
     result = subprocess.run([sys.executable, '-B', '-c', code], env=env,
                             capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stdout + result.stderr
@@ -195,7 +196,7 @@ def test_integer_state_domains_follow_native_types(tmp_path):
     import_generated(output, "from svx_mirror.p import N,I; assert N == 0 and str(I) == 'x'*32")
 
 
-def test_import_rejects_changed_public_encoding(source, tmp_path):
+def test_import_skips_optional_encoding_audit(source, tmp_path):
     output = tmp_path / 'generated'
     assert main(['export', '--constant', 'COUNT', '--sv-source', str(source), '--out', str(output)],
                 out=io.StringIO()) == 0
@@ -205,10 +206,13 @@ class Changed:
     def to_dict(self):
         return {'binary_format_version': 999}
 svtypes.encoding_descriptor=lambda value: Changed()
+from svx_mirror.values import COUNT
+assert COUNT == 18
+from svx import validate_generated_contracts, SVXInheritanceError
 try:
-    from svx_mirror.values import COUNT
-except RuntimeError as error:
-    assert 'regenerate SV exports' in str(error)
+    validate_generated_contracts()
+except SVXInheritanceError as error:
+    assert 'COUNT' in str(error) and 'encoding descriptor changed' in str(error)
 else:
-    raise AssertionError('stale constant bytes accepted')
+    raise AssertionError('explicit audit accepted a changed descriptor')
 ''')

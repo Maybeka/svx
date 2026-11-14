@@ -417,12 +417,13 @@ def _load_generated_modules(modules, *, import_root: Path | None = None) -> None
     if any(not isinstance(name, str) or not name or
            any(not part.isidentifier() for part in name.split('.')) for name in names):
         raise SVXError('generated module names must be qualified Python identifiers')
-    names = tuple(dict.fromkeys(names))
+    names = tuple(name for name in dict.fromkeys(names)
+                  if name.split('.')[0] != 'svx_audits')
     if import_root is not None:
         root = str(import_root.resolve())
         if root not in sys.path:
             sys.path.insert(0, root)
-    loaded = [importlib.import_module(module) for module in names]
+    loaded = [_native_load(module) for module in names]
     # Source-managed modules can expose roots before importing later companions.
     # Finish their deferred target views only after every declaration module loads.
     for module in loaded:
@@ -482,7 +483,14 @@ def _native_initialize(
         session_type = getattr(svtypes, "CodecSession", None)
         if session_type is None:
             raise SVXError("SVX requires the SvTypes 1.x public CodecSession API")
-        session = session_type()
+        try:
+            session = session_type(retain_objects=False)
+        except TypeError as error:
+            raise SVXError(
+                'SVX requires the public SvTypes CodecSession(retain_objects=False) API; '
+                'update SvTypes from the matching source or release before starting SVX: '
+                f'{error}'
+            ) from error
         _load_configured_artifacts(capabilities)
     except BaseException:
         if "session" in locals():

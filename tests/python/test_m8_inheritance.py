@@ -371,6 +371,9 @@ def test_manifest_emits_language_specific_mirrors():
         "svx_support/svx_mirror/tb_pkg.py",
         "svx_support/svx_py/__init__.py",
         "svx_support/svx_py/checks.py",
+        "svx_audits/__init__.py",
+        "svx_audits/svx_mirror/__init__.py",
+        "svx_audits/svx_mirror/tb_pkg.py",
     }
     mirror_text = next(text for path, text in python_files.items() if str(path) == "svx_mirror/tb_pkg.py")
     assert "class BaseDriver" in mirror_text

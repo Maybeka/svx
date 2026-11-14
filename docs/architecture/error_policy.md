@@ -78,9 +78,13 @@ not an ordinary failure. Do not swallow it; use `finally` for cleanup.
 ## 3. Exception Reporting Format
 
 Cross-language method, constructor and field-access boundaries add an exception
-note beginning with `SVX call path:`. It identifies the direction, receiver ID
-and canonical method/class/field identity. Nested calls retain the deepest
-available path in one note, for example:
+note beginning with `SVX boundary:` only when an error occurs. It identifies the
+direction, receiver ID and canonical method/class/field identity without collecting
+diagnostic state during successful calls.
+
+Detailed path collection is disabled by default. Within
+`with svx.trace_inheritance_calls():`, nested calls retain the deepest available
+path in one `SVX call path:` note, for example:
 
 ```text
 SVX call path: SV -> Python object=1 method_id=sv://p/Base#check -> Python -> SV object=1 method_id=sv://p/Base#check
@@ -88,7 +92,7 @@ SVX call path: SV -> Python object=1 method_id=sv://p/Base#check -> Python -> SV
 
 This note supplements the original traceback; it does not replace the user's
 exception, source location or cause. Native SV failures retain their existing
-`SVXRemoteError` code and identity. Each boundary restores its diagnostic context
+`SVXRemoteError` code and identity. When tracing is enabled, each boundary restores its diagnostic context
 on success or failure, and cancellation is not annotated as an error. Constructor
 continuations retain their copied diagnostic context along with the original
 Python stack. This is not a new wire error protocol or general deadlock recovery.

@@ -16,60 +16,6 @@ class M5BusReq extends svtypes_pkg::sv_object;
   rand bit [7:0] addr;
   rand bit [31:0] data;
 
-  protected bit __svtypes_layered_randomize_active;
-  protected int __svtypes_layered_randomize_priority;
-  function bit svtypes_layered_randomize_active();
-    return __svtypes_layered_randomize_active;
-  endfunction
-  function int svtypes_layered_randomize_priority();
-    return __svtypes_layered_randomize_priority;
-  endfunction
-
-  virtual function int layered_randomize();
-    int __svtypes_ok;
-    bit __svtypes_previous_layered_active;
-    int __svtypes_previous_layered_priority;
-    int __svtypes_rand_id;
-    int __svtypes_rand_op;
-    int __svtypes_rand_addr;
-    int __svtypes_rand_data;
-    __svtypes_ok = 1;
-    __svtypes_previous_layered_active = __svtypes_layered_randomize_active;
-    __svtypes_previous_layered_priority = __svtypes_layered_randomize_priority;
-    __svtypes_layered_randomize_active = 1;
-    __svtypes_rand_id = id.rand_mode();
-    __svtypes_rand_op = op.rand_mode();
-    __svtypes_rand_addr = addr.rand_mode();
-    __svtypes_rand_data = data.rand_mode();
-    id.rand_mode(0);
-    op.rand_mode(0);
-    addr.rand_mode(0);
-    data.rand_mode(0);
-    if (__svtypes_ok) begin
-      __svtypes_layered_randomize_priority = 0;
-      id.rand_mode(1);
-      op.rand_mode(1);
-      addr.rand_mode(1);
-      data.rand_mode(1);
-      if (!this.randomize()) begin
-        __svtypes_ok = 0;
-      end
-      else begin
-        id.rand_mode(0);
-        op.rand_mode(0);
-        addr.rand_mode(0);
-        data.rand_mode(0);
-      end
-    end
-    id.rand_mode(__svtypes_rand_id);
-    op.rand_mode(__svtypes_rand_op);
-    addr.rand_mode(__svtypes_rand_addr);
-    data.rand_mode(__svtypes_rand_data);
-    __svtypes_layered_randomize_active = __svtypes_previous_layered_active;
-    __svtypes_layered_randomize_priority = __svtypes_previous_layered_priority;
-    return __svtypes_ok;
-  endfunction
-
   class M5BusReq__svtypes_coverage;
     covergroup cg with function sample(M5BusReq item);
       option.at_least = 1;
@@ -324,7 +270,61 @@ class M5BusReq extends svtypes_pkg::sv_object;
     endfunction
   endclass
 
-  // SvTypes support: descriptors, plusargs, display, and wire codecs.
+  // SvTypes support: layered randomization, descriptors, plusargs, display, and wire codecs.
+
+  protected bit __svtypes_layered_randomize_active;
+  protected int __svtypes_layered_randomize_priority;
+  function bit svtypes_layered_randomize_active();
+    return __svtypes_layered_randomize_active;
+  endfunction
+  function int svtypes_layered_randomize_priority();
+    return __svtypes_layered_randomize_priority;
+  endfunction
+
+  virtual function int layered_randomize();
+    int __svtypes_ok;
+    bit __svtypes_previous_layered_active;
+    int __svtypes_previous_layered_priority;
+    int __svtypes_rand_id;
+    int __svtypes_rand_op;
+    int __svtypes_rand_addr;
+    int __svtypes_rand_data;
+    __svtypes_ok = 1;
+    __svtypes_previous_layered_active = __svtypes_layered_randomize_active;
+    __svtypes_previous_layered_priority = __svtypes_layered_randomize_priority;
+    __svtypes_layered_randomize_active = 1;
+    __svtypes_rand_id = id.rand_mode();
+    __svtypes_rand_op = op.rand_mode();
+    __svtypes_rand_addr = addr.rand_mode();
+    __svtypes_rand_data = data.rand_mode();
+    id.rand_mode(0);
+    op.rand_mode(0);
+    addr.rand_mode(0);
+    data.rand_mode(0);
+    if (__svtypes_ok) begin
+      __svtypes_layered_randomize_priority = 0;
+      id.rand_mode(1);
+      op.rand_mode(1);
+      addr.rand_mode(1);
+      data.rand_mode(1);
+      if (!this.randomize()) begin
+        __svtypes_ok = 0;
+      end
+      else begin
+        id.rand_mode(0);
+        op.rand_mode(0);
+        addr.rand_mode(0);
+        data.rand_mode(0);
+      end
+    end
+    id.rand_mode(__svtypes_rand_id);
+    op.rand_mode(__svtypes_rand_op);
+    addr.rand_mode(__svtypes_rand_addr);
+    data.rand_mode(__svtypes_rand_data);
+    __svtypes_layered_randomize_active = __svtypes_previous_layered_active;
+    __svtypes_layered_randomize_priority = __svtypes_previous_layered_priority;
+    return __svtypes_ok;
+  endfunction
 
   static function svtypes_pkg::encoding_descriptor svtypes_encoding_descriptor();
     svtypes_pkg::encoding_descriptor descriptor;
@@ -444,54 +444,6 @@ class M5BusRsp extends svtypes_pkg::sv_object;
   rand int id;
   rand bit [0:0] ok;
   rand bit [31:0] data;
-
-  protected bit __svtypes_layered_randomize_active;
-  protected int __svtypes_layered_randomize_priority;
-  function bit svtypes_layered_randomize_active();
-    return __svtypes_layered_randomize_active;
-  endfunction
-  function int svtypes_layered_randomize_priority();
-    return __svtypes_layered_randomize_priority;
-  endfunction
-
-  virtual function int layered_randomize();
-    int __svtypes_ok;
-    bit __svtypes_previous_layered_active;
-    int __svtypes_previous_layered_priority;
-    int __svtypes_rand_id;
-    int __svtypes_rand_ok;
-    int __svtypes_rand_data;
-    __svtypes_ok = 1;
-    __svtypes_previous_layered_active = __svtypes_layered_randomize_active;
-    __svtypes_previous_layered_priority = __svtypes_layered_randomize_priority;
-    __svtypes_layered_randomize_active = 1;
-    __svtypes_rand_id = id.rand_mode();
-    __svtypes_rand_ok = ok.rand_mode();
-    __svtypes_rand_data = data.rand_mode();
-    id.rand_mode(0);
-    ok.rand_mode(0);
-    data.rand_mode(0);
-    if (__svtypes_ok) begin
-      __svtypes_layered_randomize_priority = 0;
-      id.rand_mode(1);
-      ok.rand_mode(1);
-      data.rand_mode(1);
-      if (!this.randomize()) begin
-        __svtypes_ok = 0;
-      end
-      else begin
-        id.rand_mode(0);
-        ok.rand_mode(0);
-        data.rand_mode(0);
-      end
-    end
-    id.rand_mode(__svtypes_rand_id);
-    ok.rand_mode(__svtypes_rand_ok);
-    data.rand_mode(__svtypes_rand_data);
-    __svtypes_layered_randomize_active = __svtypes_previous_layered_active;
-    __svtypes_layered_randomize_priority = __svtypes_previous_layered_priority;
-    return __svtypes_ok;
-  endfunction
 
   class M5BusRsp__svtypes_coverage;
     covergroup cg with function sample(M5BusRsp item);
@@ -675,7 +627,55 @@ class M5BusRsp extends svtypes_pkg::sv_object;
     endfunction
   endclass
 
-  // SvTypes support: descriptors, plusargs, display, and wire codecs.
+  // SvTypes support: layered randomization, descriptors, plusargs, display, and wire codecs.
+
+  protected bit __svtypes_layered_randomize_active;
+  protected int __svtypes_layered_randomize_priority;
+  function bit svtypes_layered_randomize_active();
+    return __svtypes_layered_randomize_active;
+  endfunction
+  function int svtypes_layered_randomize_priority();
+    return __svtypes_layered_randomize_priority;
+  endfunction
+
+  virtual function int layered_randomize();
+    int __svtypes_ok;
+    bit __svtypes_previous_layered_active;
+    int __svtypes_previous_layered_priority;
+    int __svtypes_rand_id;
+    int __svtypes_rand_ok;
+    int __svtypes_rand_data;
+    __svtypes_ok = 1;
+    __svtypes_previous_layered_active = __svtypes_layered_randomize_active;
+    __svtypes_previous_layered_priority = __svtypes_layered_randomize_priority;
+    __svtypes_layered_randomize_active = 1;
+    __svtypes_rand_id = id.rand_mode();
+    __svtypes_rand_ok = ok.rand_mode();
+    __svtypes_rand_data = data.rand_mode();
+    id.rand_mode(0);
+    ok.rand_mode(0);
+    data.rand_mode(0);
+    if (__svtypes_ok) begin
+      __svtypes_layered_randomize_priority = 0;
+      id.rand_mode(1);
+      ok.rand_mode(1);
+      data.rand_mode(1);
+      if (!this.randomize()) begin
+        __svtypes_ok = 0;
+      end
+      else begin
+        id.rand_mode(0);
+        ok.rand_mode(0);
+        data.rand_mode(0);
+      end
+    end
+    id.rand_mode(__svtypes_rand_id);
+    ok.rand_mode(__svtypes_rand_ok);
+    data.rand_mode(__svtypes_rand_data);
+    __svtypes_layered_randomize_active = __svtypes_previous_layered_active;
+    __svtypes_layered_randomize_priority = __svtypes_previous_layered_priority;
+    return __svtypes_ok;
+  endfunction
 
   static function svtypes_pkg::encoding_descriptor svtypes_encoding_descriptor();
     svtypes_pkg::encoding_descriptor descriptor;
@@ -795,60 +795,6 @@ class M5BusObs extends svtypes_pkg::sv_object;
   rand M5BusOp op;
   rand bit [7:0] addr;
   rand bit [31:0] data;
-
-  protected bit __svtypes_layered_randomize_active;
-  protected int __svtypes_layered_randomize_priority;
-  function bit svtypes_layered_randomize_active();
-    return __svtypes_layered_randomize_active;
-  endfunction
-  function int svtypes_layered_randomize_priority();
-    return __svtypes_layered_randomize_priority;
-  endfunction
-
-  virtual function int layered_randomize();
-    int __svtypes_ok;
-    bit __svtypes_previous_layered_active;
-    int __svtypes_previous_layered_priority;
-    int __svtypes_rand_id;
-    int __svtypes_rand_op;
-    int __svtypes_rand_addr;
-    int __svtypes_rand_data;
-    __svtypes_ok = 1;
-    __svtypes_previous_layered_active = __svtypes_layered_randomize_active;
-    __svtypes_previous_layered_priority = __svtypes_layered_randomize_priority;
-    __svtypes_layered_randomize_active = 1;
-    __svtypes_rand_id = id.rand_mode();
-    __svtypes_rand_op = op.rand_mode();
-    __svtypes_rand_addr = addr.rand_mode();
-    __svtypes_rand_data = data.rand_mode();
-    id.rand_mode(0);
-    op.rand_mode(0);
-    addr.rand_mode(0);
-    data.rand_mode(0);
-    if (__svtypes_ok) begin
-      __svtypes_layered_randomize_priority = 0;
-      id.rand_mode(1);
-      op.rand_mode(1);
-      addr.rand_mode(1);
-      data.rand_mode(1);
-      if (!this.randomize()) begin
-        __svtypes_ok = 0;
-      end
-      else begin
-        id.rand_mode(0);
-        op.rand_mode(0);
-        addr.rand_mode(0);
-        data.rand_mode(0);
-      end
-    end
-    id.rand_mode(__svtypes_rand_id);
-    op.rand_mode(__svtypes_rand_op);
-    addr.rand_mode(__svtypes_rand_addr);
-    data.rand_mode(__svtypes_rand_data);
-    __svtypes_layered_randomize_active = __svtypes_previous_layered_active;
-    __svtypes_layered_randomize_priority = __svtypes_previous_layered_priority;
-    return __svtypes_ok;
-  endfunction
 
   class M5BusObs__svtypes_coverage;
     covergroup cg with function sample(M5BusObs item);
@@ -1104,7 +1050,61 @@ class M5BusObs extends svtypes_pkg::sv_object;
     endfunction
   endclass
 
-  // SvTypes support: descriptors, plusargs, display, and wire codecs.
+  // SvTypes support: layered randomization, descriptors, plusargs, display, and wire codecs.
+
+  protected bit __svtypes_layered_randomize_active;
+  protected int __svtypes_layered_randomize_priority;
+  function bit svtypes_layered_randomize_active();
+    return __svtypes_layered_randomize_active;
+  endfunction
+  function int svtypes_layered_randomize_priority();
+    return __svtypes_layered_randomize_priority;
+  endfunction
+
+  virtual function int layered_randomize();
+    int __svtypes_ok;
+    bit __svtypes_previous_layered_active;
+    int __svtypes_previous_layered_priority;
+    int __svtypes_rand_id;
+    int __svtypes_rand_op;
+    int __svtypes_rand_addr;
+    int __svtypes_rand_data;
+    __svtypes_ok = 1;
+    __svtypes_previous_layered_active = __svtypes_layered_randomize_active;
+    __svtypes_previous_layered_priority = __svtypes_layered_randomize_priority;
+    __svtypes_layered_randomize_active = 1;
+    __svtypes_rand_id = id.rand_mode();
+    __svtypes_rand_op = op.rand_mode();
+    __svtypes_rand_addr = addr.rand_mode();
+    __svtypes_rand_data = data.rand_mode();
+    id.rand_mode(0);
+    op.rand_mode(0);
+    addr.rand_mode(0);
+    data.rand_mode(0);
+    if (__svtypes_ok) begin
+      __svtypes_layered_randomize_priority = 0;
+      id.rand_mode(1);
+      op.rand_mode(1);
+      addr.rand_mode(1);
+      data.rand_mode(1);
+      if (!this.randomize()) begin
+        __svtypes_ok = 0;
+      end
+      else begin
+        id.rand_mode(0);
+        op.rand_mode(0);
+        addr.rand_mode(0);
+        data.rand_mode(0);
+      end
+    end
+    id.rand_mode(__svtypes_rand_id);
+    op.rand_mode(__svtypes_rand_op);
+    addr.rand_mode(__svtypes_rand_addr);
+    data.rand_mode(__svtypes_rand_data);
+    __svtypes_layered_randomize_active = __svtypes_previous_layered_active;
+    __svtypes_layered_randomize_priority = __svtypes_previous_layered_priority;
+    return __svtypes_ok;
+  endfunction
 
   static function svtypes_pkg::encoding_descriptor svtypes_encoding_descriptor();
     svtypes_pkg::encoding_descriptor descriptor;

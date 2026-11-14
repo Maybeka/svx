@@ -2,6 +2,30 @@
 
 All notable changes to SVX are documented in this file.
 
+## 1.2.0 - 2026-11-14
+
+- Require SvTypes `>=1.6.0,<2.0.0` for public non-owning codec sessions and
+  optional auxiliary diagnostics. Rebuild the native library and SV support
+  together with the Python package; the runtime and generator ABIs are unchanged.
+
+- Make detailed inheritance tracing opt-in through `trace_inheritance_calls()`;
+  retain original errors and boundary context without collecting successful-call traces.
+- Disable automatic coverage and other auxiliary policies on internal call records.
+- Keep encoding snapshots in lazily loaded `svx_audits` modules, outside generated
+  field declarations and executable contracts; constant imports no longer audit them.
+- Make output hash protection explicit with `--protect-generated` (also enabled
+  by artifact auditing), preserving output ownership and input-path safety checks.
+
+- Loads generated bootstrap modules and their source dependencies without stale
+  timestamp bytecode, matching ordinary runtime module loading.
+- Avoids serializing unused field descriptors on the native storage path while
+  preserving custom transport metadata.
+- Uses the public SvTypes non-owning codec session so unreachable received graphs
+  are reclaimed automatically while live objects keep their identities through
+  `CodecSession(retain_objects=False)`.
+- Updates the migration example's Python and SV value-record retirement and
+  corrects Ref, default-audit and current-release documentation.
+
 ## 1.1.0 - 2026-11-14
 
 - Adds synchronous bidirectional `ref` and `const ref` across generated instance,

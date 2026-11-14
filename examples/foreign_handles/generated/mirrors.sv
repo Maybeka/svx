@@ -11,6 +11,8 @@ package svx_call_records_pkg;
   class _svx__call_foreign_handles_HandlePortal_retain_packet_Request extends svtypes_pkg::sv_object;
     svtypes_pkg::remote_ref packet = new("sv://example_packet_pkg/Packet");
 
+    // SvTypes support: layered randomization, descriptors, plusargs, display, and wire codecs.
+
     protected bit __svtypes_layered_randomize_active;
     protected int __svtypes_layered_randomize_priority;
     function bit svtypes_layered_randomize_active();
@@ -40,8 +42,6 @@ package svx_call_records_pkg;
       __svtypes_layered_randomize_priority = __svtypes_previous_layered_priority;
       return __svtypes_ok;
     endfunction
-
-    // SvTypes support: descriptors, plusargs, display, and wire codecs.
 
     static function svtypes_pkg::encoding_descriptor svtypes_encoding_descriptor();
       svtypes_pkg::encoding_descriptor descriptor;
@@ -175,6 +175,8 @@ endclass
   class _svx__call_foreign_handles_HandlePortal_retain_packet_Response extends svtypes_pkg::sv_object;
     svtypes_pkg::remote_ref svx_return_value = new("sv://example_packet_pkg/Packet");
 
+    // SvTypes support: layered randomization, descriptors, plusargs, display, and wire codecs.
+
     protected bit __svtypes_layered_randomize_active;
     protected int __svtypes_layered_randomize_priority;
     function bit svtypes_layered_randomize_active();
@@ -204,8 +206,6 @@ endclass
       __svtypes_layered_randomize_priority = __svtypes_previous_layered_priority;
       return __svtypes_ok;
     endfunction
-
-    // SvTypes support: descriptors, plusargs, display, and wire codecs.
 
     static function svtypes_pkg::encoding_descriptor svtypes_encoding_descriptor();
       svtypes_pkg::encoding_descriptor descriptor;
@@ -346,6 +346,8 @@ endclass
   class _svx__call_foreign_handles_HandlePortal_exercise_bus_Request extends svtypes_pkg::sv_object;
     svtypes_pkg::remote_ref bus = new("sv-vif://example_bus_if/master");
 
+    // SvTypes support: layered randomization, descriptors, plusargs, display, and wire codecs.
+
     protected bit __svtypes_layered_randomize_active;
     protected int __svtypes_layered_randomize_priority;
     function bit svtypes_layered_randomize_active();
@@ -375,8 +377,6 @@ endclass
       __svtypes_layered_randomize_priority = __svtypes_previous_layered_priority;
       return __svtypes_ok;
     endfunction
-
-    // SvTypes support: descriptors, plusargs, display, and wire codecs.
 
     static function svtypes_pkg::encoding_descriptor svtypes_encoding_descriptor();
       svtypes_pkg::encoding_descriptor descriptor;
@@ -510,6 +510,8 @@ endclass
   class _svx__call_foreign_handles_HandlePortal_exercise_bus_Response extends svtypes_pkg::sv_object;
     svtypes_pkg::remote_ref svx_return_value = new("sv-vif://example_bus_if/master");
 
+    // SvTypes support: layered randomization, descriptors, plusargs, display, and wire codecs.
+
     protected bit __svtypes_layered_randomize_active;
     protected int __svtypes_layered_randomize_priority;
     function bit svtypes_layered_randomize_active();
@@ -539,8 +541,6 @@ endclass
       __svtypes_layered_randomize_priority = __svtypes_previous_layered_priority;
       return __svtypes_ok;
     endfunction
-
-    // SvTypes support: descriptors, plusargs, display, and wire codecs.
 
     static function svtypes_pkg::encoding_descriptor svtypes_encoding_descriptor();
       svtypes_pkg::encoding_descriptor descriptor;
@@ -681,6 +681,8 @@ endclass
   class _svx__call_example_bus_if_master_read_Response extends svtypes_pkg::sv_object;
     logic [7:0] svx_return_value;
 
+    // SvTypes support: layered randomization, descriptors, plusargs, display, and wire codecs.
+
     protected bit __svtypes_layered_randomize_active;
     protected int __svtypes_layered_randomize_priority;
     function bit svtypes_layered_randomize_active();
@@ -710,8 +712,6 @@ endclass
       __svtypes_layered_randomize_priority = __svtypes_previous_layered_priority;
       return __svtypes_ok;
     endfunction
-
-    // SvTypes support: descriptors, plusargs, display, and wire codecs.
 
     static function svtypes_pkg::encoding_descriptor svtypes_encoding_descriptor();
       svtypes_pkg::encoding_descriptor descriptor;
@@ -845,6 +845,8 @@ endclass
   class _svx__call_example_bus_if_master_write_Request extends svtypes_pkg::sv_object;
     logic [7:0] value;
 
+    // SvTypes support: layered randomization, descriptors, plusargs, display, and wire codecs.
+
     protected bit __svtypes_layered_randomize_active;
     protected int __svtypes_layered_randomize_priority;
     function bit svtypes_layered_randomize_active();
@@ -874,8 +876,6 @@ endclass
       __svtypes_layered_randomize_priority = __svtypes_previous_layered_priority;
       return __svtypes_ok;
     endfunction
-
-    // SvTypes support: descriptors, plusargs, display, and wire codecs.
 
     static function svtypes_pkg::encoding_descriptor svtypes_encoding_descriptor();
       svtypes_pkg::encoding_descriptor descriptor;
@@ -1009,6 +1009,8 @@ endclass
   class _svx__call_example_bus_if_master_write_data_Request extends svtypes_pkg::sv_object;
     logic [7:0] value;
 
+    // SvTypes support: layered randomization, descriptors, plusargs, display, and wire codecs.
+
     protected bit __svtypes_layered_randomize_active;
     protected int __svtypes_layered_randomize_priority;
     function bit svtypes_layered_randomize_active();
@@ -1038,8 +1040,6 @@ endclass
       __svtypes_layered_randomize_priority = __svtypes_previous_layered_priority;
       return __svtypes_ok;
     endfunction
-
-    // SvTypes support: descriptors, plusargs, display, and wire codecs.
 
     static function svtypes_pkg::encoding_descriptor svtypes_encoding_descriptor();
       svtypes_pkg::encoding_descriptor descriptor;

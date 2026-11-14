@@ -30,8 +30,9 @@ class Capabilities:
 
 
 class Session:
-    def __init__(self):
+    def __init__(self, *, retain_objects=True):
         self.closed = False
+        self.retain_objects = retain_objects
 
     def close(self):
         self.closed = True
@@ -71,14 +72,14 @@ def test_missing_public_type_spec_api_rejects_before_runtime_or_user_type_error(
     else:
         monkeypatch.setattr(svtypes, name, None)
     monkeypatch.setattr(svtypes, 'CodecSession', lambda: pytest.fail('created incompatible session'))
-    with pytest.raises(SVXError, match='requires SvTypes >= 1.5.0') as error:
+    with pytest.raises(SVXError, match='requires SvTypes >= 1.6.0') as error:
         runtime._native_initialize(runtime.SVX_RUNTIME_ABI_VERSION)
     assert name in str(error.value)
     assert runtime.state() is runtime.RuntimeState.UNINITIALIZED
     assert runtime._codec_session is None
-    with pytest.raises(SVXError, match='requires SvTypes >= 1.5.0'):
+    with pytest.raises(SVXError, match='requires SvTypes >= 1.6.0'):
         _svtypes_binding(svtypes.Int, where='method parameter')
-    with pytest.raises(SVXInheritanceError, match='requires SvTypes >= 1.5.0'):
+    with pytest.raises(SVXInheritanceError, match='requires SvTypes >= 1.6.0'):
         _codec_from_spec({'svtypes': {}})
 
 
@@ -103,6 +104,7 @@ def test_runtime_initializes_one_codec_session_and_shuts_down_idempotently():
     runtime._native_finish_initialize()
     session = runtime.codec_session()
 
+    assert session.retain_objects is False
     assert runtime.state() is runtime.RuntimeState.READY
     runtime._native_initialize(runtime.SVX_RUNTIME_ABI_VERSION)
     assert runtime.codec_session() is session
@@ -112,6 +114,20 @@ def test_runtime_initializes_one_codec_session_and_shuts_down_idempotently():
     assert runtime.state() is runtime.RuntimeState.STOPPED
     runtime._native_shutdown()
     assert runtime.state() is runtime.RuntimeState.STOPPED
+
+
+def test_runtime_rejects_dependency_without_nonowning_session_support(monkeypatch):
+    import svtypes
+
+    class OldSession:
+        def __init__(self):
+            pass
+
+    monkeypatch.setattr(svtypes, 'CodecSession', OldSession)
+    with pytest.raises(SVXError, match=r'CodecSession\(retain_objects=False\).*update SvTypes'):
+        runtime._native_initialize(runtime.SVX_RUNTIME_ABI_VERSION)
+    assert runtime.state() is runtime.RuntimeState.UNINITIALIZED
+    assert runtime._codec_session is None
 
 
 def test_runtime_rejects_abi_and_missing_svtypes_capabilities(monkeypatch):

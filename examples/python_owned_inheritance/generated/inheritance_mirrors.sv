@@ -11,6 +11,8 @@ package svx_call_records_pkg;
   class _svx__call_base_monitor_BaseMonitor_Request extends svtypes_pkg::sv_object;
     int seed;
 
+    // SvTypes support: layered randomization, descriptors, plusargs, display, and wire codecs.
+
     protected bit __svtypes_layered_randomize_active;
     protected int __svtypes_layered_randomize_priority;
     function bit svtypes_layered_randomize_active();
@@ -40,8 +42,6 @@ package svx_call_records_pkg;
       __svtypes_layered_randomize_priority = __svtypes_previous_layered_priority;
       return __svtypes_ok;
     endfunction
-
-    // SvTypes support: descriptors, plusargs, display, and wire codecs.
 
     static function svtypes_pkg::encoding_descriptor svtypes_encoding_descriptor();
       svtypes_pkg::encoding_descriptor descriptor;
@@ -182,6 +182,8 @@ endclass
   class _svx__call_base_monitor_BaseMonitor_sample_Response extends svtypes_pkg::sv_object;
     int svx_return_value;
 
+    // SvTypes support: layered randomization, descriptors, plusargs, display, and wire codecs.
+
     protected bit __svtypes_layered_randomize_active;
     protected int __svtypes_layered_randomize_priority;
     function bit svtypes_layered_randomize_active();
@@ -211,8 +213,6 @@ endclass
       __svtypes_layered_randomize_priority = __svtypes_previous_layered_priority;
       return __svtypes_ok;
     endfunction
-
-    // SvTypes support: descriptors, plusargs, display, and wire codecs.
 
     static function svtypes_pkg::encoding_descriptor svtypes_encoding_descriptor();
       svtypes_pkg::encoding_descriptor descriptor;

@@ -2,7 +2,7 @@
 
 This retained filename is a navigation index, not a second release specification
 or an unfinished implementation plan. Version/dependency requirements and release
-gates have one owner: [Release Contract](RELEASE_1.0.0.md). API names and accepted
+gates have one owner: [Release Contract](RELEASE.md). API names and accepted
 metadata have one owner: [API Reference](SVX_API_REFERENCE.md).
 
 ### Implementation Conformance Note
@@ -27,7 +27,7 @@ UVMX source and its preparation guide do not turn SVX into a Python UVM class li
 | Manifest keys and API classification | [Manifest inventory](SVX_API_REFERENCE.md#manifest-field-inventory) |
 | Discovery, stale records and output ownership | [Generation workflow](SVX_GENERATION_WORKFLOW.md) |
 | Existing filelists and compiler arguments | [Build input import](SVX_BUILD_INPUTS.md) |
-| Installation, versions and release validation | [Release contract](RELEASE_1.0.0.md) |
+| Installation, versions and release validation | [Release contract](RELEASE.md) |
 | UVMX source preparation and native run_test | [UVMX preparation](UVMX_GETTING_STARTED.md) |
 
 Historical stage-by-stage hardening requirements are not current user instructions.

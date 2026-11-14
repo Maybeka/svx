@@ -467,6 +467,7 @@ def _cmd_inheritance_gen(args: argparse.Namespace, out: TextIO) -> int:
 def _generate_inheritance(args: argparse.Namespace, out: TextIO, consumed: dict,
                           certified_sources: dict, *, discovered_manifest=None, macro_config=None) -> int:
     direct = discovered_manifest is not None
+    protect = bool(getattr(args, 'protect_generated', False) or args.artifact_manifest)
     if macro_config is None:
         macro_config = _sv_macro_config(args)
     integrated_dir = getattr(args, 'sv_integrated_dir', None)
@@ -543,12 +544,11 @@ def _generate_inheritance(args: argparse.Namespace, out: TextIO, consumed: dict,
         sv_outputs = {Path(args.sv_out): sv_text}
     else:
         sv_outputs = {}
-    # A single-file SV output has no inventory, but still needs its own
-    # generation-time snapshot so local repairs are not silently overwritten.
+    # Single-file SV outputs use a separate snapshot when protection is requested.
     single_sv = next(iter(sv_outputs), None) if stage_sources is None else None
     single_inventory = f'.{single_sv.name}.svx-generated' if single_sv is not None else None
     from .generated_ownership import baseline_name, baseline_text, protect_baseline
-    single_baseline = single_sv.parent / baseline_name(single_inventory) if single_sv is not None else None
+    single_baseline = single_sv.parent / baseline_name(single_inventory) if single_sv is not None and protect else None
     if args.check:
         _export_progress(args, 'Checking generated outputs...')
         mismatches: list[Path] = []
@@ -560,9 +560,9 @@ def _generate_inheritance(args: argparse.Namespace, out: TextIO, consumed: dict,
                 mismatches.append(target)
             from .generated_ownership import baseline_text
             baseline = target.with_name(target.name+'.sha256.json')
-            if not baseline.is_file() or baseline.read_text(encoding='utf-8') != baseline_text(sources):
+            if protect and (not baseline.is_file() or baseline.read_text(encoding='utf-8') != baseline_text(sources)):
                 mismatches.append(baseline)
-        if single_sv is not None:
+        if single_baseline is not None:
             if not single_baseline.is_file() or single_baseline.read_text(encoding='utf-8') != baseline_text({single_sv.name: sv_outputs[single_sv]}):
                 mismatches.append(single_baseline)
         mismatches.extend(obsolete_generated_sources(
@@ -600,17 +600,19 @@ def _generate_inheritance(args: argparse.Namespace, out: TextIO, consumed: dict,
         for path in [*python_targets, *sv_outputs, *([artifact_target] if artifact_target else [])]:
             print(path, file=out)
         return 0
-    _export_progress(args, 'Validating output paths and protecting manual edits...')
+    _export_progress(args, 'Validating output paths and protecting manual edits...' if protect
+                     else 'Validating output paths...')
     if args.python_out:
         validate_generated_sources(python_sources, Path(args.python_out), ".svx-generated-python.json",
-                                   overwrite=getattr(args, 'overwrite_generated', False))
+                                   overwrite=getattr(args, 'overwrite_generated', False), protect=protect)
     if stage_sources is not None:
         validate_generated_sources(stage_sources, stage_root, ".svx-generated-sv.json",
-                                   overwrite=getattr(args, 'overwrite_generated', False))
+                                   overwrite=getattr(args, 'overwrite_generated', False), protect=protect)
     else:
         for sv_target, source in sv_outputs.items():
             validate_generated_sources({sv_target.name: source}, sv_target.parent)
-            validate_output_path(single_baseline)
+            if single_baseline is not None:
+                validate_output_path(single_baseline)
     artifact_path = Path(args.artifact_manifest) if args.artifact_manifest else None
     artifact_text = None
     previous = None
@@ -634,10 +636,12 @@ def _generate_inheritance(args: argparse.Namespace, out: TextIO, consumed: dict,
     if args.python_out:
         targets.extend(Path(args.python_out) / path for path in python_sources)
         targets.append(Path(args.python_out) / ".svx-generated-python.json")
-        targets.append(Path(args.python_out) / ".svx-generated-python.json.sha256.json")
+        if protect:
+            targets.append(Path(args.python_out) / ".svx-generated-python.json.sha256.json")
     if stage_sources is not None:
         targets.append(stage_root / ".svx-generated-sv.json")
-        targets.append(stage_root / ".svx-generated-sv.json.sha256.json")
+        if protect:
+            targets.append(stage_root / ".svx-generated-sv.json.sha256.json")
     if artifact_path is not None:
         targets.append(artifact_path)
     resolved = set()
@@ -673,7 +677,7 @@ def _generate_inheritance(args: argparse.Namespace, out: TextIO, consumed: dict,
     protect_manual_edits(previous, artifact_path, [*targets, *removable],
                          overwrite=getattr(args, 'overwrite_generated', False), expected_sources=expected_sources)
     _protect_generation_inputs([*targets, *removable], protected_inputs)
-    if single_sv is not None:
+    if single_baseline is not None:
         # A prior artifact manifest can establish ownership when a legacy
         # single-file output does not yet have its own baseline.
         entries = previous.get('artifacts', ()) if previous else ()
@@ -703,17 +707,18 @@ def _generate_inheritance(args: argparse.Namespace, out: TextIO, consumed: dict,
     _export_progress(args, 'Writing generated outputs...')
     if args.python_out:
         written = write_generated_sources(python_sources, Path(args.python_out), ".svx-generated-python.json",
-                                          overwrite=getattr(args, 'overwrite_generated', False))
+                                          overwrite=getattr(args, 'overwrite_generated', False), protect=protect)
         for path in written:
             print(path, file=out)
     if stage_sources is not None:
         for target in write_generated_sources(stage_sources, stage_root, ".svx-generated-sv.json",
-                                               overwrite=getattr(args, 'overwrite_generated', False)):
+                                               overwrite=getattr(args, 'overwrite_generated', False), protect=protect):
             print(target, file=out)
     else:
         for sv_target, source in sv_outputs.items():
             write_text_atomic(sv_target, source)
-            write_text_atomic(single_baseline, baseline_text({sv_target.name: source}))
+            if single_baseline is not None:
+                write_text_atomic(single_baseline, baseline_text({sv_target.name: source}))
             print(sv_target, file=out)
     if not sv_outputs and sv_text.strip() != "// Generated by svx inheritance-gen.":
         print(sv_text, end="", file=out)
@@ -1387,6 +1392,7 @@ def _export_uncached(args: argparse.Namespace, out: TextIO) -> int:
         *(['--use-type-reference'] if args.use_type_reference else []),
         *(['--check'] if args.check else []),
         *(['--overwrite-generated'] if getattr(args, 'overwrite_generated', False) else []),
+        *(['--protect-generated'] if getattr(args, 'protect_generated', False) else []),
     ])
     for name in ('sv_source', 'sv_filelist', 'sv_relative_filelist', 'sv_build_command',
                  'sv_build_directory', 'sv_include_dir', 'sv_compilation_unit',
@@ -1795,6 +1801,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     for name, command in sub.choices.items():
         if name in {'export', 'inheritance-gen'}:
+            command.add_argument('--protect-generated', action='store_true',
+                                 help='record and check output hashes to protect manual edits (implicit with artifact auditing)')
             command.add_argument('--overwrite-generated', action='store_true',
                                  help='explicitly replace manually edited files recorded in an artifact inventory')
         command.add_argument('--config', action='append', metavar='FILE',

@@ -1,4 +1,9 @@
 [
+  "svx_audits/__init__.py",
+  "svx_audits/svx_py/__init__.py",
+  "svx_audits/svx_py/examples/__init__.py",
+  "svx_audits/svx_py/examples/python_owned_inheritance/__init__.py",
+  "svx_audits/svx_py/examples/python_owned_inheritance/base_monitor.py",
   "svx_bootstrap.py",
   "svx_py/__init__.py",
   "svx_py/examples/python_owned_inheritance/base_monitor.py",

@@ -9,48 +9,6 @@ package m2_typed_pkg;
     rand bit [15:0] addr;
     rand int data;
 
-    protected bit __svtypes_layered_randomize_active;
-    protected int __svtypes_layered_randomize_priority;
-    function bit svtypes_layered_randomize_active();
-      return __svtypes_layered_randomize_active;
-    endfunction
-    function int svtypes_layered_randomize_priority();
-      return __svtypes_layered_randomize_priority;
-    endfunction
-
-    virtual function int layered_randomize();
-      int __svtypes_ok;
-      bit __svtypes_previous_layered_active;
-      int __svtypes_previous_layered_priority;
-      int __svtypes_rand_addr;
-      int __svtypes_rand_data;
-      __svtypes_ok = 1;
-      __svtypes_previous_layered_active = __svtypes_layered_randomize_active;
-      __svtypes_previous_layered_priority = __svtypes_layered_randomize_priority;
-      __svtypes_layered_randomize_active = 1;
-      __svtypes_rand_addr = addr.rand_mode();
-      __svtypes_rand_data = data.rand_mode();
-      addr.rand_mode(0);
-      data.rand_mode(0);
-      if (__svtypes_ok) begin
-        __svtypes_layered_randomize_priority = 0;
-        addr.rand_mode(1);
-        data.rand_mode(1);
-        if (!this.randomize()) begin
-          __svtypes_ok = 0;
-        end
-        else begin
-          addr.rand_mode(0);
-          data.rand_mode(0);
-        end
-      end
-      addr.rand_mode(__svtypes_rand_addr);
-      data.rand_mode(__svtypes_rand_data);
-      __svtypes_layered_randomize_active = __svtypes_previous_layered_active;
-      __svtypes_layered_randomize_priority = __svtypes_previous_layered_priority;
-      return __svtypes_ok;
-    endfunction
-
     class M2Transaction__svtypes_coverage;
       covergroup cg with function sample(M2Transaction item);
         option.at_least = 1;
@@ -223,7 +181,49 @@ package m2_typed_pkg;
       endfunction
     endclass
 
-    // SvTypes support: descriptors, plusargs, display, and wire codecs.
+    // SvTypes support: layered randomization, descriptors, plusargs, display, and wire codecs.
+
+    protected bit __svtypes_layered_randomize_active;
+    protected int __svtypes_layered_randomize_priority;
+    function bit svtypes_layered_randomize_active();
+      return __svtypes_layered_randomize_active;
+    endfunction
+    function int svtypes_layered_randomize_priority();
+      return __svtypes_layered_randomize_priority;
+    endfunction
+
+    virtual function int layered_randomize();
+      int __svtypes_ok;
+      bit __svtypes_previous_layered_active;
+      int __svtypes_previous_layered_priority;
+      int __svtypes_rand_addr;
+      int __svtypes_rand_data;
+      __svtypes_ok = 1;
+      __svtypes_previous_layered_active = __svtypes_layered_randomize_active;
+      __svtypes_previous_layered_priority = __svtypes_layered_randomize_priority;
+      __svtypes_layered_randomize_active = 1;
+      __svtypes_rand_addr = addr.rand_mode();
+      __svtypes_rand_data = data.rand_mode();
+      addr.rand_mode(0);
+      data.rand_mode(0);
+      if (__svtypes_ok) begin
+        __svtypes_layered_randomize_priority = 0;
+        addr.rand_mode(1);
+        data.rand_mode(1);
+        if (!this.randomize()) begin
+          __svtypes_ok = 0;
+        end
+        else begin
+          addr.rand_mode(0);
+          data.rand_mode(0);
+        end
+      end
+      addr.rand_mode(__svtypes_rand_addr);
+      data.rand_mode(__svtypes_rand_data);
+      __svtypes_layered_randomize_active = __svtypes_previous_layered_active;
+      __svtypes_layered_randomize_priority = __svtypes_previous_layered_priority;
+      return __svtypes_ok;
+    endfunction
 
     static function svtypes_pkg::encoding_descriptor svtypes_encoding_descriptor();
       svtypes_pkg::encoding_descriptor descriptor;

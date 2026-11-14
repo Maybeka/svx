@@ -97,7 +97,7 @@ Python。完成迁移后，再按真实需求选用后面的专项能力。
 
 先完成[示例运行指南](../examples/RUNNING_EXAMPLES.zh-CN.md)中的环境、
 生成输入和原生库准备。该指南是源码开发的统一操作入口；安装发布包时改用
-[发布安装说明](RELEASE_1.0.0.md#installation-model)。不要从不同文档拼出一套安装命令。
+[发布安装说明](RELEASE.md#installation-model)。不要从不同文档拼出一套安装命令。
 
 进入下一节前，确认三个结果：
 
@@ -106,7 +106,7 @@ Python。完成迁移后，再按真实需求选用后面的专项能力。
 3. [基础启动示例](../examples/milestone_1_basic)能在仿真中完成，而不只是原生库编译成功。
 
 安装、构建和仿真采用同一个 Python ABI；依赖版本与发布验收条件以
-[发布契约](RELEASE_1.0.0.md)为准。以下章节只增加各项能力特有的代码与检查点。
+[发布契约](RELEASE.md)为准。以下章节只增加各项能力特有的代码与检查点。
 
 ## 2. 建立最小 SV -> Python 入口
 
@@ -319,6 +319,15 @@ endtask
 需要常见 request/response 语义时，可以使用 `svx.reqrsp_channel`；仅发送观察
 值时可以使用 `svx.mon_channel`。这只是 Python 端的人机工程封装，底层仍是具名
 SvTypes 通道。
+
+接收端不需要手工释放每笔事务：SVX 使用非拥有型 SvTypes 登记表，仍存活的对象
+保持跨消息身份；当 Python 变量和对象图都不再持有它时，就可以自动回收，包括循环
+引用。需要之后按对象编号解析时，应保留对象本身，不能只保存编号。
+这不替代跨语言实例的 `close_instance()`，也不会清理应用自己创建的强持有会话。
+发送端可复用一个事务对象，或显式使用 `CodecSession(retain_objects=False)` 管理
+自己的数据图；SV 侧仍遵循其运行时的句柄所有权规则。
+完整用法见[迁移项目](../examples/project_migration/README.zh-CN.md)，精确定义见
+[通道对象生命周期](SVX_API_REFERENCE.md#channel-object-lifetime)。
 
 **检查点：** 运行
 [类型化总线示例](../examples/milestone_7_sv_typed_helpers)。它同时运行已有风格的
@@ -621,6 +630,10 @@ svx export --class 'tb_instance_runtime_values.*.Driver' \
 按 export 打印的替换源文件、启动单元及生成的 sources.f 编译，不能再重复编译原文件。
 默认 export 在内存中直接连接发现与生成，不输出审计记录；需要发现证据和
 artifacts.json 时显式增加 `--audit`，`--incremental` 也会启用该记录流程。
+默认不读写输出文件的哈希基线；需要保护手改代码时加 `--protect-generated`，
+允许覆盖已记录的修改时加 `--overwrite-generated`。普通生成仍保护非生成文件和输入文件，
+但会替换归属于生成器的代码，因此重新生成前应保留手改补丁。
+运行时可选诊断的开启方法见 [API 兼容性说明](SVX_API_REFERENCE.md#compatibility)。
 [运行时示例](../examples/sv_scoped/README.zh-CN.md#实例局部类型的运行时传输)
 展示字段局部更新、枚举/结构体/数组/队列传参、构造、虚方法回调，以及
 output/inout task。module/interface/program 三种作用域已验证；generate

@@ -4,11 +4,6 @@
 
 _svx__type_example_packet_pkg_Packet_handle = {
     'unified_type_name': 'svtypes.RemoteRef[target=sv://example_packet_pkg/Packet]',
-    'encoding_descriptor': {
-        'binary_format_version': 1,
-        'encoding_fingerprint': '7c50c0477e541a64b63b066ea238e047914121159b0f5cd4c04f2362c644db92',
-        'unified_type_name': 'svtypes.RemoteRef[target=sv://example_packet_pkg/Packet]',
-    },
     'svtypes': {
         'kind': 'remote_ref',
         'target': 'sv://example_packet_pkg/Packet',
@@ -17,11 +12,6 @@ _svx__type_example_packet_pkg_Packet_handle = {
 
 _svx__type_example_bus_if_master_handle = {
     'unified_type_name': 'svtypes.RemoteRef[target=sv-vif://example_bus_if/master]',
-    'encoding_descriptor': {
-        'binary_format_version': 1,
-        'encoding_fingerprint': 'df571689d00162f14032031cea7757d4a418a865d99b4cab8bc7fd6f0034c02f',
-        'unified_type_name': 'svtypes.RemoteRef[target=sv-vif://example_bus_if/master]',
-    },
     'svtypes': {
         'kind': 'remote_ref',
         'target': 'sv-vif://example_bus_if/master',
@@ -58,3 +48,5 @@ foreign_handles_HandlePortal_retain_packet_contract = {
 }
 
 foreign_handles_HandlePortal_parameters = ()
+
+__svx_audit_module__ = 'svx_audits.svx_py.examples.foreign_handles.python_api'

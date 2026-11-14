@@ -8,23 +8,25 @@ from .types import M7BusObs, M7BusOp, M7BusReq, M7BusRsp
 def _req(tx_id: int, op: M7BusOp, addr: int, data: int = 0) -> M7BusReq:
     req = M7BusReq()
     req.id.value = tx_id
-    req.op.value = op
+    req.op.value = op.value
     req.addr.value = addr
     req.data.value = data
     return req
 
 
 def _check_rsp(rsp: M7BusRsp, tx_id: int, data: int) -> None:
-    assert rsp.id.value == tx_id, f"rsp id mismatch: {rsp.id.value} != {tx_id}"
-    assert rsp.ok.value == 1, f"rsp not ok for id {tx_id}"
-    assert rsp.data.value == data, f"rsp data mismatch: 0x{rsp.data.value:08x} != 0x{data:08x}"
+    response = rsp.value
+    assert response.id.value == tx_id, f"rsp id mismatch: {response.id.value} != {tx_id}"
+    assert response.ok.value == 1, f"rsp not ok for id {tx_id}"
+    assert response.data.value == data, f"rsp data mismatch: 0x{response.data.value:08x} != 0x{data:08x}"
 
 
 def _check_obs(obs: M7BusObs, req: M7BusReq, data: int) -> None:
-    assert obs.id.value == req.id.value, f"obs id mismatch: {obs.id.value} != {req.id.value}"
-    assert obs.op.value == req.op.value, f"obs op mismatch for id {req.id.value}"
-    assert obs.addr.value == req.addr.value, f"obs addr mismatch for id {req.id.value}"
-    assert obs.data.value == data, f"obs data mismatch: 0x{obs.data.value:08x} != 0x{data:08x}"
+    observation, request = obs.value, req.value
+    assert observation.id.value == request.id.value, f"obs id mismatch: {observation.id.value} != {request.id.value}"
+    assert observation.op.value == request.op.value, f"obs op mismatch for id {request.id.value}"
+    assert observation.addr.value == request.addr.value, f"obs addr mismatch for id {request.id.value}"
+    assert observation.data.value == data, f"obs data mismatch: 0x{observation.data.value:08x} != 0x{data:08x}"
 
 
 @svx.test

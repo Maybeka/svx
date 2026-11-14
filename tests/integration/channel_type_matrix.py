@@ -36,8 +36,8 @@ class MatrixValue(SvObject):
     reference = RemoteRef["sv://matrix/Opaque"](rand=False, cov=False)
 
 
-def make_value(index: int) -> MatrixValue:
-    value = MatrixValue()
+def make_value(index: int, *, session=None) -> MatrixValue:
+    value = MatrixValue(session=session)
     value.packed_value.value = 0x1234
     value.four_state.value = LogicValue(9, 0x15, 0x40, 0x100)
     value.mode.value = MatrixMode.MATRIX_SECOND
@@ -49,7 +49,7 @@ def make_value(index: int) -> MatrixValue:
     value.nested.value = [[1, 2], [3]]
     value.lookup.value = {"beta": -4, "alpha": 17}
     if index:
-        node = MatrixNode()
+        node = MatrixNode(session=session)
         node.number.value = index
         node.link.value = node
         value.first.value = node

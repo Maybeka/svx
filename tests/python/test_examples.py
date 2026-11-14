@@ -12,6 +12,35 @@ from svx.cli import main
 EXAMPLES = Path("examples")
 
 
+@pytest.mark.parametrize(('example', 'entry', 'prefix'), (
+    ('milestone_5_existing_env', 'integration_test', 'M5'),
+    ('milestone_6_cli_workflow', 'smoke_test', 'M6'),
+    ('milestone_7_sv_typed_helpers', 'smoke_test', 'M7'),
+))
+def test_request_helpers_copy_the_enum_formal_value(example, entry, prefix):
+    import importlib
+    import svtypes
+
+    module = importlib.import_module(f'examples.{example}.tests.{entry}')
+    enum = getattr(module, f'{prefix}BusOp')
+    operation = getattr(enum, f'{prefix}_OP_WRITE')
+    request = svtypes.run_checked(module._req, 7, operation, 16, 42)
+    assert request.id.value == 7
+    assert request.op.value == operation
+    assert request.addr.value == 16
+    assert request.data.value == 42
+    response = getattr(module, f'{prefix}BusRsp')()
+    response.id.value, response.ok.value, response.data.value = 7, 1, 42
+    observation = getattr(module, f'{prefix}BusObs')()
+    observation.id.value, observation.op.value = 7, operation
+    observation.addr.value, observation.data.value = 16, 42
+    checker = '_expect' if prefix == 'M5' else '_check'
+    svtypes.run_checked(getattr(module, checker + '_rsp'), response, 7, 42)
+    svtypes.run_checked(getattr(module, checker + '_obs'), observation, request, 42)
+    with pytest.raises(AssertionError, match='data mismatch'):
+        svtypes.run_checked(getattr(module, checker + '_rsp'), response, 7, 99)
+
+
 def test_signal_force_example_and_operational_docs_require_explicit_cleanup():
     source = ast.parse(Path('examples/hierarchical_signal_access/signal_test.py').read_text())
     test = next(node for node in source.body if isinstance(node, ast.FunctionDef))
@@ -341,7 +370,7 @@ def test_documentation_maps_route_to_owners_without_duplicate_setup():
     index = Path('docs/README.md').read_text()
     for owner in ('SVX_API_REFERENCE.md', 'SVX_GENERATION_WORKFLOW.md',
                   'SVX_BUILD_INPUTS.md', 'CROSS_LANGUAGE_INHERITANCE_LINEAGE.md',
-                  'CROSS_LANGUAGE_HANDLE_ADAPTERS.md', 'RELEASE_1.0.0.md'):
+                  'CROSS_LANGUAGE_HANDLE_ADAPTERS.md', 'RELEASE.md'):
         assert owner in index
     lineage = Path('docs/CROSS_LANGUAGE_INHERITANCE_LINEAGE.md').read_text()
     assert '## Planned Source-Managed Mirror Interface' not in lineage

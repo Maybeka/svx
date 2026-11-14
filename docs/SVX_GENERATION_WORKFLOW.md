@@ -55,8 +55,9 @@ Ordinary export passes its discovered manifest directly to the generator in
 memory. It does not reload that manifest, repeat source enrichment, audit Python
 imports, fingerprint discovery inputs, or build compatibility artifact metadata.
 Necessary source/type/signature checks and wire conversions still run. Output
-snapshots remain generation-time safeguards against overwriting manual repairs;
-they are not simulation-time checks.
+hash snapshots are opt-in through `--protect-generated` or artifact auditing;
+they are not simulation-time checks. Default generation retains output ownership,
+input-path and deletion safety checks without computing output hashes.
 
 The opt-in audited path reuses verified framework-import classifications, immutable source
 primitive metadata and matching call-record types only within the current
@@ -88,7 +89,8 @@ selectors; all original parse inputs remain present, and referenced types from
 other packages are still discovered on demand. Private name allocation retains
 the next unused suffix per prefix, preserving existing collision results without
 restarting suffix searches. Output ownership preflight reads only the generated
-header prefix; complete content comparisons and manual-edit protection still run.
+header prefix; unchanged-content comparisons still run. Hash-based manual-edit
+protection runs only when requested.
 
 Contract relocation indexes each Python lexical scope once instead of rescanning
 its imports and assignments for every generated call. SV support extraction
@@ -328,12 +330,20 @@ can be made directly in the corresponding core file. Reload Python in a fresh
 simulation; recompile changed SV. Neither action requires regeneration or hash
 updates when using bootstrap startup. Changing a wire layout still requires
 matching implementations on both ends. Essential reference and decoding checks
-remain; this is not a promise that all SvTypes diagnostics are disabled.
-Normal SVX codec use does not compare generated field-type descriptor snapshots.
+remain. Normal SVX codec use and exported-constant imports do not compare
+generated field-type descriptor snapshots. These snapshots live in `svx_audits`,
+separate from executable call contracts; bootstrap does not import them.
 To explicitly audit registered snapshots against the current Python codecs, call
 `svx.validate_generated_contracts()`. It reports affected members, but cannot
 prove that manually edited SV code has the same layout. Explicit artifact checks
 and SvTypes checked decoding remain distinct operations.
+
+Successful calls do not collect diagnostic call paths by default. Errors retain
+their cause and object/member context. For detailed nested paths, explicitly use
+`with svx.trace_inheritance_calls():` around the calls being investigated.
+Internal transport records have randomization, automatic coverage, plusargs and
+dumping disabled on both language sides. User-authored SvTypes objects retain
+their own options.
 
 For generated cross-language calls, SVX prepares codec calling conventions and
 reference-traversal plans once when each request/response schema is first used.
@@ -345,20 +355,21 @@ on each relevant call. Plans belong to their registered contract, not a global
 cache of live values or simulator handles.
 
 Explicit generation `--check` still reports differences from generator output.
-When a previous generation baseline or artifact snapshot is available, regeneration refuses to replace
+With `--protect-generated` (also enabled by artifact auditing), regeneration refuses to replace
 or retire files that differ from that snapshot, unless they already exactly
 match the new output. Use a fresh output directory to review changes, or pass
 `--overwrite-generated` to explicitly permit replacement. This is a generation
-protection only, not a runtime requirement. Without a usable baseline, SVX
+protection only, not a runtime requirement. In this opt-in mode, without a usable baseline, SVX
 cannot identify edits, so it conservatively refuses to replace differing files
 or retire old files without explicit permission. For a single SV output, a
 matching recorded artifact snapshot can also establish the previous state.
-This also applies to the single-file `--sv-out` form, including when no
-artifact manifest is requested. Its adjacent hidden snapshot is written during
-generation; existing outputs created before this snapshot existed are treated
-conservatively on their first regeneration.
-The direct generated-source writers keep one current baseline too, and accept
-`overwrite=True` for explicit replacement. These generation records are not
+The same opt-in protection applies to single-file `--sv-out` output. Direct
+generated-source writers accept `protect=True` and `overwrite=True`.
+Without protection, generation does not read or write hash baselines, including
+old baselines left by a protected run. It can replace owned generated files;
+preserve manual patches before regenerating. Non-generated-file and input-path
+protection and safe obsolete-file ownership checks always remain active.
+These generation records are not
 runtime inputs and require no manual checksum maintenance.
 These manual implementation edits are distinct from changing discovery inputs
 in the table below. Regeneration is a separate action and may replace generated
@@ -840,9 +851,10 @@ class/function-only paths are in [the closed-alias example](../examples/sv_expor
 Constant manifests use schema2.2.0 with unchanged generator ABI2: optional
 constants entries contain symbol, public SvTypes identity/schema/encoding descriptor
 and canonical hex data encoded exclusively by that codec. The public encoding
-descriptor is verified both while generating and when importing a snapshot;
-an incompatible dependency encoding requires regeneration, not reinterpretation
-of old bytes. --check also validates their input
+descriptor is verified while generating; import only decodes the value.
+`svx.validate_generated_contracts()` explicitly checks constant encoding snapshots.
+An incompatible dependency encoding requires regeneration; without the explicit
+audit, import does not promise to detect every encoding change. --check also validates their input
 configuration and generated output.
 
 Default template owner references use schema2.7.0, with unchanged generator ABI2

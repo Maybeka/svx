@@ -56,7 +56,12 @@ def test_nominal_types_with_the_same_layout_are_not_merged():
     namespace = {}
     exec(support, namespace)
     assert namespace['_svx__type_Mode'] is not namespace['_svx__type_Mode_2']
-    assert namespace['a_contract'] == value
+    expected = copy.deepcopy(value)
+    for entries in expected.values():
+        for spec in entries:
+            spec.pop('encoding_descriptor', None)
+    assert namespace['a_contract'] == expected
+    assert 'encoding_fingerprint' not in support
 
 
 def test_call_record_type_cache_is_command_local_and_values_are_independent():

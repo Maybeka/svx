@@ -1,6 +1,6 @@
 # SVX Public API Reference
 
-Status: release-candidate API classification for SVX 1.0.
+Status: current public contract for SVX 1.2.
 
 ## Stable Python API
 
@@ -20,6 +20,9 @@ The following names exported from `svx` are stable:
 - inheritance lifecycle: `close_instance`;
 - explicit generated-contract audit: `validate_generated_contracts` (see
   [generated implementation edits](SVX_GENERATION_WORKFLOW.md#generated-implementation-edits));
+- optional call diagnostics: `trace_inheritance_calls` is a context manager;
+  detailed call-path collection is off by default. Ordinary errors still retain
+  their original cause and the affected object/member boundary;
 - inheritance declarations: `Task`, `Function`, `Input`, `Output`, `Inout`,
   `inheritance_parameter`, `inheritance_method`,
   `inheritance_class`, `sv_class_handle`, `virtual_interface_handle`,
@@ -34,7 +37,7 @@ The following names exported from `svx` are stable:
 Timing, process, channel, and hierarchy operations require an active SVX execution context. Handles
 from a stopped session are stale. Typed values cross the boundary only through
 public SvTypes descriptors and codecs.
-SVX requires SvTypes `>=1.5.0,<2.0.0` and its callable public TypeSpec
+SVX requires SvTypes `>=1.6.0,<2.0.0` and its callable public TypeSpec
 normalization/identity APIs. An incomplete dependency is rejected at startup
 and declaration/canonical-manifest generation, not diagnosed as an invalid
 user annotation merely because a dependency API is missing.
@@ -43,14 +46,19 @@ SvTypes `1.5.0` provides the public checked-call, source-observer and scoped-sto
 APIs used by Ref; earlier releases are insufficient. Import errors identify
 missing API names and the installation action. Python, SV and `libsvx` must share
 the full product version, so rebuild the native library and SV runtime when
-upgrading. The [1.0 release contract](RELEASE_1.0.0.md) describes the earlier
-release, not the current dependency floor.
+upgrading. The [release contract](RELEASE.md) owns current installation,
+compatibility and qualification requirements.
 The runtime supports one initialized session per simulator process; shutdown is
 terminal, not an invitation to call `svx_init()` again.
-SVX owns the codec session used by its channels and inheritance services.
+SVX owns the default codec session used by its channels and inheritance services.
 Applications must not close it or clear its registries while the runtime is
 ready. Independent application codecs own separate sessions; resetting the
 default SvTypes registry is not resetting SVX's active session.
+The runtime uses the public `CodecSession(retain_objects=False)` contract so that
+its value-graph registry does not keep otherwise unreachable decoded objects alive.
+SvTypes 1.6.0 supplies this API. Older builds without it are rejected with an
+update instruction.
+See [channel object lifetime](#channel-object-lifetime).
 
 `close_instance(instance)` releases an allocated cross-language pair without
 requiring application access to generated private object-ID attributes.
@@ -241,6 +249,34 @@ representation; unknown or incompatible handles fail rather than constructing
 an object with a reinterpreted pointer. Per-ancestor constructor records are
 private generated transport, not a user-facing constructor API. Qualified
 alternating chains, including Python-root chains, use the integrated source path.
+
+## Channel Object Lifetime
+
+Typed `get`, `peek` and `try_get` use SVX's non-owning SvTypes identity registry.
+No additional session argument or manual transaction-release call is required.
+Retaining a returned object or a graph edge keeps it live; repeated messages and
+`peek` followed by `get` resolve a surviving identity to the same Python instance.
+When nothing owns the decoded graph, ordinary Python garbage collection can
+reclaim it, including cycles and detached children. No exact collection time is
+promised, and object numbers are not reused.
+
+A later complete payload can reconstruct a collected value. A reference-only
+payload naming a collected object is rejected as unresolved; code that relies on
+such a later reference must retain the object, not only its number. Standard
+SvTypes packing supplies a complete graph for each top-level message. Wire
+descriptors and checked decoding are unchanged.
+
+This does not release cross-language pairs: the native binding registry owns
+their Python companions until explicit `close_instance` or shutdown. It does not
+dispose `RemoteRef` targets, change an application-owned SvTypes session or clear
+the SV-side registry. Independently created `CodecSession()` instances retain
+their existing owning default; applications can explicitly select
+`retain_objects=False` for their own outbound value graphs.
+
+The [migration example](../examples/project_migration/scenarios.py) receives
+ordinary transactions without manual cleanup and reuses one outbound request.
+Its SV adapter retires flat value records explicitly; a graph protocol must
+account for nested SV objects as well.
 
 ## Simulator Information and Plusargs
 
@@ -665,18 +701,20 @@ No extra Ref parameter is needed. Dynamic field elements still require the
 explicit stable-path opt-in above; ordinary fixed fields do not. The field borrow expires at
 helper return, cancellation or frame closure without closing the owner itself.
 The [owner-field example](../tests/integration/ref_owner_fields_entry.py) and
-[testbench](../tests/integration/ref_owner_fields_tb.sv) cover deletion, another
-owner, kill/finally, reentry, concurrent calls, nested struct/queue members and
-class/interface handle slots. A handle carrier's `.value` remains a
+[testbench](../tests/integration/ref_owner_fields_tb.sv) exercise another owner,
+kill/finally, reentry, concurrent calls, nested struct/queue members and
+class/interface handle slots. Their additional low-level retained-slot deletion
+probes do not extend the supported stable-path contract for Python-obtained
+dynamic element Ref. A handle carrier's `.value` remains a
 `RemoteRefValue`, not an implicit mirror-object conversion.
 
 Task callbacks with root Ref formals can also borrow owner fields. The typed
 task continues to hold its original Ref arguments while the shared field provider
 holds each selected member slot. Root-container elements and member-container
-elements can therefore be forwarded together, even after both entries are deleted.
+elements can therefore be forwarded together while both element paths remain stable.
 The [mixed root/member example](../tests/integration/ref_root_owner_fields_entry.py)
 and [testbench](../tests/integration/ref_root_owner_fields_tb.sv) cover live updates,
-deleted slots, cancellation, reentry and frame reclamation.
+stable element paths, cancellation, reentry and frame reclamation.
 
 Function callbacks use typed, function-only field providers; they do not create
 a task or permit timing operations. Fresh generation is required to obtain these
@@ -999,8 +1037,9 @@ implementation exceptions are not suppressed.
   The default pipeline passes the discovered manifest in memory directly to
   generation, without discovery provenance or compatibility artifact reports.
   `--audit` enables those records; `--incremental` implicitly enables that
-  workflow. Output manual-edit protection and required type checking remain
-  enabled in either mode.
+  workflow. Required type checks and output ownership protection remain enabled
+  in either mode; output-hash manual-edit protection requires `--protect-generated`
+  or the audited workflow.
   `--type` selects named value typedefs as public SvTypes declarations;
   `--exclude-type` excludes optional value targets. Package selection includes
   owned classes, supported value typedefs and parameter/localparam snapshots.
@@ -1088,7 +1127,11 @@ implementation exceptions are not suppressed.
   originals; it is mutually exclusive with `--sv-out`, `--sv-output-dir` and `--sv-stage-dir`.
   `--sv-output-dir DIR` emits editable roots, support includes and a relative
   `sources.f`; compile that list with `-F`. `--sv-out` retains single-text output.
-  `--overwrite-generated` explicitly permits replacing recorded manual edits.
+  `--protect-generated` opts into output-hash snapshots and manual-edit protection;
+  artifact auditing also enables it. `--overwrite-generated` bypasses this
+  optional protection, including an unreadable snapshot. Default generation does
+  not read/write hash baselines and replaces files that it owns; non-generated
+  files, input paths and unrelated files remain protected.
   Direct SV inputs may retain independent units. Supported alternating chains
   use --sv-compilation-unit when the original build actually shares one unit.
   See [Generation And Incremental Builds](SVX_GENERATION_WORKFLOW.md)
@@ -1195,9 +1238,24 @@ the private `svx_factory` interface and registry operations.
 ## Compatibility
 
 SVX 1.x accepts inheritance manifest major 2, generator ABI 2, and generated
-artifact manifest major 1. It rejects incompatible Python/native/SystemVerilog product or runtime ABI,
-generator ABI, manifest major, SvTypes major, formal capability names, encoding descriptor,
-or generated file hash before dispatch.
+artifact manifest major 1. Initialization rejects incompatible
+Python/native/SystemVerilog product or runtime ABI, SvTypes major and missing
+required public capabilities. Manifest consumers check their schema and generator
+ABI. Typed channels retain checked SvTypes decoding and descriptor compatibility.
+
+Default bootstrap startup imports generated declarations without reading an
+artifact inventory or checking generated-file hashes. Generated call codecs do
+not compare descriptor snapshots on import or on each call, including exported
+constants. `validate_generated_contracts()` explicitly loads `svx_audits` snapshots
+for the imported generated modules and audits their codecs. The legacy artifact-manifest loader
+also performs its inventory validation. These optional checks are not guarantees
+of the default startup path. See [generated implementation edits](SVX_GENERATION_WORKFLOW.md#generated-implementation-edits).
+
+Internal Python/SV call records disable randomization, automatic coverage,
+plusarg handling and dumping. Generated Python mirror fields disable automatic
+coverage; this does not change user-authored SvTypes declarations or explicitly
+declared covergroups. Argument directions, Ref rules and wire decoding remain
+core semantics, not optional diagnostics.
 
 The current function/task gateway implementation uses runtime ABI 3. Upgrade
 the native library and SV support files together and regenerate bridge artifacts;

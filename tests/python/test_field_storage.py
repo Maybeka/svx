@@ -216,6 +216,54 @@ def test_selected_svtypes_fields_bind_to_svx_object_storage():
     assert owner.local.value == 4
 
 
+def test_native_field_storage_does_not_serialize_unused_descriptors(monkeypatch):
+    from svx import field_storage
+
+    def forbidden(_descriptor):
+        pytest.fail('native field access must not serialize unused descriptors')
+
+    calls = []
+
+    def invoke(object_id, method, payload, *, function):
+        calls.append((object_id, method, payload, function))
+        return Int().pack(3)
+
+    monkeypatch.setattr(field_storage, '_descriptor_wire', forbidden)
+    monkeypatch.setattr('svx._native.inheritance_call_sv', invoke)
+    owner = FieldOwner()
+    storage = SVXFieldStorage()
+    bind_projected_fields(owner, 91, projected_field_identities(owner, {
+        'count': 'py://checks/B.count', 'history': 'py://checks/B.history',
+    }), storage=storage)
+    assert owner.count.value == 3
+    owner.count.value = 9
+    assert owner.history[0].value == 3
+    owner.history[0].value = 4
+    assert len(calls) == 4
+    assert all(call[0] == 91 and call[3] for call in calls)
+    assert calls[0][1:] == ('py://checks/B.count@svx_field_read', b'', True)
+    assert calls[1][2] == Int().pack(9)
+    storage.close()
+
+
+def test_custom_field_transport_keeps_encoding_descriptor_contract():
+    import json
+
+    owner = FieldOwner()
+    transport = RecordingTransport()
+    storage = SVXFieldStorage(transport)
+    bind_projected_fields(owner, 91, projected_field_identities(owner, {
+        'count': 'py://checks/B.count',
+    }), storage=storage)
+    assert owner.count.value == 3
+    owner.count.value = 9
+    descriptor = json.loads(transport.reads[0][2])
+    assert descriptor['unified_type_name']
+    assert descriptor['encoding_descriptor']
+    assert transport.reads[0][2] == transport.writes[0][2]
+    storage.close()
+
+
 def test_projected_field_identity_rejects_unknown_or_shadowed_names():
     owner = FieldOwner()
     with pytest.raises(SVXInheritanceError, match="no unique declaring class"):

@@ -1,5 +1,8 @@
 # SVX 1.0.0 Release Contract
 
+Historical reference for 1.0.0 only. For current installation, dependencies and
+qualification, use the [current release contract](RELEASE.md).
+
 ## Scope
 
 SVX 1.0.0 is the stable source/runtime release of the split SVX repository. It

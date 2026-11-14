@@ -4,11 +4,6 @@
 
 _svx__type_Int = {
     'unified_type_name': 'svtypes.Int',
-    'encoding_descriptor': {
-        'binary_format_version': 1,
-        'encoding_fingerprint': '0d5d4fa91323fe8aef984d8529e7316ba1fb0886daa0de110c0fd7a55ed1548d',
-        'unified_type_name': 'svtypes.Int',
-    },
     'svtypes': {
         'kind': 'scalar',
         'name': 'Int',
@@ -37,3 +32,5 @@ base_monitor_BaseMonitor_sample_contract = {
 base_monitor_BaseMonitor_parameters = (
     ('seed', _svx__type_Int),
 )
+
+__svx_audit_module__ = 'svx_audits.svx_py.examples.python_owned_inheritance.base_monitor'

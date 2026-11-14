@@ -46,6 +46,7 @@ def test_direct_export_uses_in_memory_manifest_without_audits(tmp_path, monkeypa
     assert 'discovery_provenance' not in json.loads((output / 'inheritance.json').read_text())
     assert not (output / 'artifacts.json').exists()
     assert not (output / 'inheritance.json.svx-discovery.json').exists()
+    assert not list(output.rglob('*.sha256.json'))
     before = {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in output.rglob('*') if p.is_file()}
     assert main([*command, '--check'], out=io.StringIO()) == 0
     assert before == {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in output.rglob('*') if p.is_file()}
@@ -53,9 +54,12 @@ def test_direct_export_uses_in_memory_manifest_without_audits(tmp_path, monkeypa
     mirror.write_text(mirror.read_text() + '// local repair\n')
     with pytest.raises((SVXInheritanceError, SystemExit), match='stale|manually edited'):
         main([*command, '--check'], out=io.StringIO())
+    assert main(command, out=io.StringIO()) == 0
+    assert main([*command, '--protect-generated'], out=io.StringIO()) == 0
+    mirror.write_text(mirror.read_text() + '// local repair\n')
     with pytest.raises(SVXInheritanceError, match='manual edits'):
-        main(command, out=io.StringIO())
-    assert main([*command, '--overwrite-generated'], out=io.StringIO()) == 0
+        main([*command, '--protect-generated'], out=io.StringIO())
+    assert main([*command, '--protect-generated', '--overwrite-generated'], out=io.StringIO()) == 0
 
 
 @pytest.mark.parametrize('integrated', [False, True])

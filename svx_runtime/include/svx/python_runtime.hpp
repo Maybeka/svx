@@ -7,7 +7,7 @@
 namespace svx {
 
 #ifndef SVX_VERSION
-#define SVX_VERSION "1.1.0"
+#define SVX_VERSION "1.2.0"
 #endif
 
 inline constexpr const char *SVX_PRODUCT_VERSION = SVX_VERSION;

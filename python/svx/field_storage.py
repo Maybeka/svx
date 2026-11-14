@@ -214,6 +214,9 @@ class SVXFieldStorage(FixedSlotBorrows):
 
     def __init__(self, transport: FieldTransport | None = None) -> None:
         self._transport = transport or _NativeFieldTransport()
+        # The native dispatcher already identifies fields by their generated ID.
+        # Preserve descriptor serialization only for custom transports.
+        self._requires_descriptor = type(self._transport) is not _NativeFieldTransport
         self._closed = False
         self._borrows = {}
         self._field_borrows = set()
@@ -317,7 +320,7 @@ class SVXFieldStorage(FixedSlotBorrows):
         result = self._transport.read_field(
             binding.object_id,
             binding.field_id,
-            _descriptor_wire(descriptor),
+            _descriptor_wire(descriptor) if self._requires_descriptor else "",
             _path_wire(path),
         )
         if not isinstance(result, bytes):
@@ -343,7 +346,7 @@ class SVXFieldStorage(FixedSlotBorrows):
         result = self._transport.write_field(
             binding.object_id,
             binding.field_id,
-            _descriptor_wire(descriptor),
+            _descriptor_wire(descriptor) if self._requires_descriptor else "",
             _path_wire(path),
             operation_name,
             payload,

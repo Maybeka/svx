@@ -32,11 +32,12 @@ def test_source_distribution_excludes_ignored_local_example_outputs():
 def test_public_version_matches_project_metadata():
     metadata = tomllib.loads(Path("pyproject.toml").read_text())
     version = metadata["project"]["version"]
-    assert version == "1.1.0"
+    assert version == "1.2.0"
     assert svx.__version__ == metadata["project"]["version"]
-    assert metadata["project"]["dependencies"] == ["svtypes>=1.5.0,<2.0.0", "greenlet>=3.1,<4.0"]
-    release_contract = Path("docs/RELEASE_1.0.0.md").read_text()
-    assert "| SvTypes | `>=1.4.2,<2.0.0` |" in release_contract
+    assert metadata["project"]["dependencies"] == ["svtypes>=1.6.0,<2.0.0", "greenlet>=3.1,<4.0"]
+    release_contract = Path("docs/RELEASE.md").read_text()
+    assert f'**SVX {version}**' in release_contract
+    assert "| SvTypes | `>=1.6.0,<2.0.0` |" in release_contract
     assert "-DSVX_ENABLE_SANITIZERS=ON" in release_contract
     requirements = Path("docs/CROSS_LANGUAGE_HANDLE_ADAPTERS.md").read_text()
     specification = Path("docs/SVX_SPEC.md").read_text()
@@ -45,7 +46,7 @@ def test_public_version_matches_project_metadata():
     assert "RemoteRef(target_type_id)" not in requirements
     assert "RemoteRef(target_type_id)" not in specification
     cmake = Path("CMakeLists.txt").read_text()
-    assert 'project(svx VERSION 1.1.0 LANGUAGES CXX)' in cmake
+    assert 'project(svx VERSION 1.2.0 LANGUAGES CXX)' in cmake
     assert 'SVX_VERSION="${PROJECT_VERSION}"' in cmake
     assert "option(SVX_ENABLE_SANITIZERS" in Path("CMakeLists.txt").read_text()
     assert f'#define SVX_VERSION "{version}"' in Path(
@@ -84,14 +85,14 @@ def test_cli_uses_explicit_runtime_locations(monkeypatch, tmp_path):
 
 
 def test_release_native_build_gates_require_full_signal_backend_and_python_abi():
-    contract = Path('docs/RELEASE_1.0.0.md').read_text()
+    contract = Path('docs/RELEASE.md').read_text()
     gates = contract.split('## Release Gates', 1)[1].split('## Release Inputs', 1)[0]
     assert gates.count('-DSVX_REQUIRE_DIRECT_VPI=ON') == 2
     assert gates.count('-DPython3_EXECUTABLE=') == 2
     assert gates.count('-DSVX_SIMULATOR_INCLUDE_DIR=') == 2
     assert 'cannot satisfy these release gates' in gates
     assert 'python -m pytest --runxfail -q' in gates
-    assert 'expected-failure marker is not release acceptance' in gates
+    assert 'expected-failure marker is not release acceptance' in ' '.join(gates.split())
 
 
 def test_native_build_resolves_interpreter_and_embedding_as_one_python():
@@ -99,6 +100,21 @@ def test_native_build_resolves_interpreter_and_embedding_as_one_python():
     assert cmake.count('find_package(Python3') == 1
     assert ('find_package(Python3 REQUIRED COMPONENTS Interpreter '
             'Development.Module Development.Embed)') in cmake
+
+
+def test_current_documentation_does_not_route_installation_to_historical_release():
+    for name in ('README.md', 'docs/README.md', 'docs/SVX_SPEC.md',
+                 'docs/SVX_COOKBOOK.zh-CN.md', 'docs/SVX_1_0_REQUIRED_FEATURES.md',
+                 'docs/SVX_PROJECT_LAYOUT.md', 'docs/SVX_TECHNICAL_TALK.zh-CN.md'):
+        text = Path(name).read_text()
+        assert 'RELEASE.md' in text
+        assert 'RELEASE_1.0.0.md' not in text
+    api = Path('docs/SVX_API_REFERENCE.md').read_text()
+    assert 'release-candidate' not in api
+    assert 'even after both entries are deleted' not in api
+    assert 'Default bootstrap startup' in api
+    assert 'without reading an artifact inventory or checking generated-file hashes' in ' '.join(api.split())
+    assert 'Historical reference' in Path('docs/RELEASE_1.0.0.md').read_text()
 
 
 def test_cli_finds_support_beside_target_install_without_overrides(monkeypatch, tmp_path):

@@ -1,4 +1,12 @@
 [
+  "svx_audits/__init__.py",
+  "svx_audits/svx_py/__init__.py",
+  "svx_audits/svx_py/examples/__init__.py",
+  "svx_audits/svx_py/examples/foreign_handles/__init__.py",
+  "svx_audits/svx_py/examples/foreign_handles/python_api.py",
+  "svx_audits/svx_vif/__init__.py",
+  "svx_audits/svx_vif/example_bus_if/__init__.py",
+  "svx_audits/svx_vif/example_bus_if/master.py",
   "svx_bootstrap.py",
   "svx_py/__init__.py",
   "svx_py/examples/foreign_handles/python_api.py",

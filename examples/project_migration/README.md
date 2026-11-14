@@ -238,6 +238,14 @@ define aggregation explicitly when adopting it in a larger environment.
 
 ## Extend Python Without Recompiling
 
+The Python producer reuses one request; response and monitor consumers use
+ordinary `get()` calls. SVX's non-owning Python codec registry allows unreachable
+received graphs to be collected automatically. The SV typed adapter
+unregisters each flat value record after decoding or serializing it. This protocol
+does not reference old object numbers in later messages. Do not apply that
+retirement rule to a shared-identity graph protocol without defining its lifetime.
+See [channel object lifetime](../../docs/SVX_API_REFERENCE.md#channel-object-lifetime).
+
 Run the same final binary with `+MIGRATION_TEST=stress`. It executes 4096 transfers,
 exceeding the default channel capacity of 1024, and tests concurrent consumption
 and termination rather than throughput:
@@ -308,20 +316,23 @@ negative tests. Exit status alone may also be insufficient to identify a fatal.
 
 ## End-To-End Qualification
 
-Actual progress on 2026-10-24, not final acceptance:
+Revalidated on 2026-11-14 with the automatic Python graph-lifetime policy and
+explicit retirement of the SV value-only records:
 
 | Gate | Result |
 |---|---|
 | Four default runs | Same 64-transfer data/order/timestamps as pure SV; 48 waits each |
-| Final stress | Not qualified; the earlier run incurred heavy paging and was stopped; record lifetime handling remains pending |
-| New module added after compilation | Not yet executed |
-| Original smoke reused | Final rerun pending |
+| Final stress | 4096 transfers, responses and observations pass; 3072 protocol waits |
+| New module added after compilation | New Python-only 192-transfer case passes; compiled binary hash unchanged |
+| Original smoke reused | Original 64-transfer case passes again with the same binary |
 | DUT read corruption at all four stages | Specified checker failure and no project PASS |
 | Independent monitor corruption, pure SV and final | Monitor checker detects both failures |
-| Pre-conversion X/Z checks | Source added; new fault gates await remote validation |
+| Pre-conversion X/Z checks | All four stages detect injected unknown read data before conversion; no project PASS |
 
-Passing results above precede the additional X/Z guard. The current changes and
-complete route still need qualification. Do not infer project-scale acceptance or
-attribute memory pressure to an SVX core defect without independent investigation.
-The larger adoption exercise will use an existing external project's SV environment;
-this project remains introductory material only.
+The separate channel regression also exchanges 1000 cyclic/shared graphs,
+preserves identity while held, and collects all 2000 decoded roots and children
+after their last Python owners are released. This validates Python graph lifetime,
+not automatic disposal of foreign instances or portable SV registry entries.
+These results qualify this introductory migration route, not every protocol or
+inheritance combination. For a larger environment, see the
+[OpenTitan UART migration](../opentitan_uart/README.md).

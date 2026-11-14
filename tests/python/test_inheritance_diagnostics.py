@@ -2,7 +2,7 @@ import traceback
 
 import pytest
 
-from svx import _native
+from svx import _native, trace_inheritance_calls
 from svx.errors import SVXCancellationError, SVXRemoteError
 from svx.inheritance import call_sv, call_sv_static, dispatch_python_call, register_contract
 from svx._inheritance_diagnostics import _call_path
@@ -20,7 +20,7 @@ def test_nested_boundary_preserves_original_error_traceback_and_complete_path(mo
     monkeypatch.setattr(_native, 'inheritance_get', lambda _: Receiver())
     monkeypatch.setattr(_native, 'inheritance_call_sv',
                         lambda object_id, *_args, **_kwargs: dispatch_python_call(object_id, method_id, b'', True))
-    with pytest.raises(ValueError) as caught:
+    with trace_inheritance_calls(), pytest.raises(ValueError) as caught:
         call_sv(41, 'sv://diagnostics/Base#check')
     assert caught.value is original
     notes = [note for note in original.__notes__ if note.startswith('SVX call path: ')]

@@ -39,8 +39,9 @@ def expected_results(operations: tuple[Operation, ...]) -> tuple[int, ...]:
     return tuple(results)
 
 
-def request_for(op: Operation) -> MigrationRequest:
-    request = MigrationRequest()
+def request_for(op: Operation, *, request: MigrationRequest | None = None) -> MigrationRequest:
+    if request is None:
+        request = MigrationRequest()
     request.tag.value = op.tag
     request.stop.value = 0
     request.write.value = op.write
@@ -57,8 +58,9 @@ def run_program(operations: tuple[Operation, ...], *, check_monitor: bool = True
     counts = {"responses": 0, "observations": 0}
 
     def producer() -> None:
+        request = MigrationRequest()
         for op, value in zip(operations, expected):
-            response = bus.request(request_for(op))
+            response = bus.request(request_for(op, request=request))
             assert not response.stop.value and response.tag.value == op.tag, (
                 f"MIGRATION_RESPONSE_ORDER tag={op.tag} got={response.tag.value}"
             )
@@ -67,9 +69,8 @@ def run_program(operations: tuple[Operation, ...], *, check_monitor: bool = True
                 f"expected=0x{value:08x} actual=0x{response.data.value:08x}"
             )
             counts["responses"] += 1
-        end = MigrationRequest()
-        end.stop.value = 1
-        assert bus.request(end).stop.value, "MIGRATION_BAD_RESPONSE_END"
+        request.stop.value = 1
+        assert bus.request(request).stop.value, "MIGRATION_BAD_RESPONSE_END"
 
     def observer() -> None:
         for op, value in zip(operations, expected):

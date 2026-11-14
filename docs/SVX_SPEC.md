@@ -2,7 +2,7 @@
 
 This document owns project intent and architectural boundaries. Exact interfaces
 belong to the [API Reference](SVX_API_REFERENCE.md), compatibility and release
-gates to the [Release Contract](RELEASE_1.0.0.md). Use the
+gates to the [Release Contract](RELEASE.md). Use the
 [documentation map](README.md) to find the owner of each detailed topic.
 
 ## 1. Purpose

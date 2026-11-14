@@ -31,6 +31,7 @@ from .primitives import delay, display, fork_join, fork_join_any, fork_join_none
 from .process import ProcessGroup, ProcessStatus
 from .test_runner import test
 from .inheritance import close_instance, validate_generated_contracts
+from ._inheritance_diagnostics import trace_inheritance_calls
 from .object_handoff import publish_object
 from .ref_policy import enable_dynamic_element_refs
 from .declarations import (
@@ -56,6 +57,7 @@ from ._plusargs import plusargs
 from . import waveform
 
 __all__ = [
+    "trace_inheritance_calls",
     "validate_generated_contracts",
     "ProcessGroup",
     "ProcessStatus",

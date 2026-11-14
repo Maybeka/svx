@@ -4,11 +4,6 @@
 
 _svx__type_Logic_value_8 = {
     'unified_type_name': 'svtypes.Logic[width=8,signed=false,state=4state]',
-    'encoding_descriptor': {
-        'binary_format_version': 1,
-        'encoding_fingerprint': '73d3773dbca6b2c2e2c0d3217fc9fec8617a5fd434a0cef28dd4683cd5e93f96',
-        'unified_type_name': 'svtypes.Logic[width=8,signed=false,state=4state]',
-    },
     'svtypes': {
         'args': [
             8,
@@ -58,3 +53,5 @@ example_bus_if_master_read_contract = {
         'external_targets': (),
     },
 }
+
+__svx_audit_module__ = 'svx_audits.svx_vif.example_bus_if.master'

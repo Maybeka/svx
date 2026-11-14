@@ -1,6 +1,11 @@
 {
   "schema": "svx-generated-baseline/v1",
   "files": {
+    "svx_audits/__init__.py": "d9b2c28f557e437be804a2728647bed0a76699481506a758f933b479b7c1862b",
+    "svx_audits/svx_py/__init__.py": "d9b2c28f557e437be804a2728647bed0a76699481506a758f933b479b7c1862b",
+    "svx_audits/svx_py/examples/__init__.py": "d9b2c28f557e437be804a2728647bed0a76699481506a758f933b479b7c1862b",
+    "svx_audits/svx_py/examples/python_owned_inheritance/__init__.py": "d9b2c28f557e437be804a2728647bed0a76699481506a758f933b479b7c1862b",
+    "svx_audits/svx_py/examples/python_owned_inheritance/base_monitor.py": "468a721845413f1e3d42a5e86bdfc169b61048814e64c79e33081979f9f8b285",
     "svx_bootstrap.py": "389e0851daf18ca18cebe320c265a2d5b5e05ec79ae53d359a46e40bb8cbc9dd",
     "svx_py/__init__.py": "da7bb0ec5f4ae3727016793adb84f21d7fa314b114626ae8c0201a438e438f9c",
     "svx_py/examples/python_owned_inheritance/base_monitor.py": "4dee5b8f068ee5e57a3863bb6390a4bf90f26d8ceaeaee4484209280d7f9d8b3",
@@ -8,6 +13,6 @@
     "svx_support/svx_py/__init__.py": "d9b2c28f557e437be804a2728647bed0a76699481506a758f933b479b7c1862b",
     "svx_support/svx_py/examples/__init__.py": "d9b2c28f557e437be804a2728647bed0a76699481506a758f933b479b7c1862b",
     "svx_support/svx_py/examples/python_owned_inheritance/__init__.py": "d9b2c28f557e437be804a2728647bed0a76699481506a758f933b479b7c1862b",
-    "svx_support/svx_py/examples/python_owned_inheritance/base_monitor.py": "bb746fe8d55bfec881e0fd90d4c48325fb5ec4137fb29f5356fca67b68389e23"
+    "svx_support/svx_py/examples/python_owned_inheritance/base_monitor.py": "9f456d159b1079090a0a5cbb486e86908706aef7152c79c495ae97431923ed1b"
   }
 }

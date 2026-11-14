@@ -12,66 +12,6 @@ class MigrationRequest extends svtypes_pkg::sv_object;
   rand bit [7:0] address;
   rand bit [31:0] data;
 
-  protected bit __svtypes_layered_randomize_active;
-  protected int __svtypes_layered_randomize_priority;
-  function bit svtypes_layered_randomize_active();
-    return __svtypes_layered_randomize_active;
-  endfunction
-  function int svtypes_layered_randomize_priority();
-    return __svtypes_layered_randomize_priority;
-  endfunction
-
-  virtual function int layered_randomize();
-    int __svtypes_ok;
-    bit __svtypes_previous_layered_active;
-    int __svtypes_previous_layered_priority;
-    int __svtypes_rand_tag;
-    int __svtypes_rand_stop;
-    int __svtypes_rand_write;
-    int __svtypes_rand_address;
-    int __svtypes_rand_data;
-    __svtypes_ok = 1;
-    __svtypes_previous_layered_active = __svtypes_layered_randomize_active;
-    __svtypes_previous_layered_priority = __svtypes_layered_randomize_priority;
-    __svtypes_layered_randomize_active = 1;
-    __svtypes_rand_tag = tag.rand_mode();
-    __svtypes_rand_stop = stop.rand_mode();
-    __svtypes_rand_write = write.rand_mode();
-    __svtypes_rand_address = address.rand_mode();
-    __svtypes_rand_data = data.rand_mode();
-    tag.rand_mode(0);
-    stop.rand_mode(0);
-    write.rand_mode(0);
-    address.rand_mode(0);
-    data.rand_mode(0);
-    if (__svtypes_ok) begin
-      __svtypes_layered_randomize_priority = 0;
-      tag.rand_mode(1);
-      stop.rand_mode(1);
-      write.rand_mode(1);
-      address.rand_mode(1);
-      data.rand_mode(1);
-      if (!this.randomize()) begin
-        __svtypes_ok = 0;
-      end
-      else begin
-        tag.rand_mode(0);
-        stop.rand_mode(0);
-        write.rand_mode(0);
-        address.rand_mode(0);
-        data.rand_mode(0);
-      end
-    end
-    tag.rand_mode(__svtypes_rand_tag);
-    stop.rand_mode(__svtypes_rand_stop);
-    write.rand_mode(__svtypes_rand_write);
-    address.rand_mode(__svtypes_rand_address);
-    data.rand_mode(__svtypes_rand_data);
-    __svtypes_layered_randomize_active = __svtypes_previous_layered_active;
-    __svtypes_layered_randomize_priority = __svtypes_previous_layered_priority;
-    return __svtypes_ok;
-  endfunction
-
   class MigrationRequest__svtypes_coverage;
     covergroup cg with function sample(MigrationRequest item);
       option.at_least = 1;
@@ -336,7 +276,67 @@ class MigrationRequest extends svtypes_pkg::sv_object;
     endfunction
   endclass
 
-  // SvTypes support: descriptors, plusargs, display, and wire codecs.
+  // SvTypes support: layered randomization, descriptors, plusargs, display, and wire codecs.
+
+  protected bit __svtypes_layered_randomize_active;
+  protected int __svtypes_layered_randomize_priority;
+  function bit svtypes_layered_randomize_active();
+    return __svtypes_layered_randomize_active;
+  endfunction
+  function int svtypes_layered_randomize_priority();
+    return __svtypes_layered_randomize_priority;
+  endfunction
+
+  virtual function int layered_randomize();
+    int __svtypes_ok;
+    bit __svtypes_previous_layered_active;
+    int __svtypes_previous_layered_priority;
+    int __svtypes_rand_tag;
+    int __svtypes_rand_stop;
+    int __svtypes_rand_write;
+    int __svtypes_rand_address;
+    int __svtypes_rand_data;
+    __svtypes_ok = 1;
+    __svtypes_previous_layered_active = __svtypes_layered_randomize_active;
+    __svtypes_previous_layered_priority = __svtypes_layered_randomize_priority;
+    __svtypes_layered_randomize_active = 1;
+    __svtypes_rand_tag = tag.rand_mode();
+    __svtypes_rand_stop = stop.rand_mode();
+    __svtypes_rand_write = write.rand_mode();
+    __svtypes_rand_address = address.rand_mode();
+    __svtypes_rand_data = data.rand_mode();
+    tag.rand_mode(0);
+    stop.rand_mode(0);
+    write.rand_mode(0);
+    address.rand_mode(0);
+    data.rand_mode(0);
+    if (__svtypes_ok) begin
+      __svtypes_layered_randomize_priority = 0;
+      tag.rand_mode(1);
+      stop.rand_mode(1);
+      write.rand_mode(1);
+      address.rand_mode(1);
+      data.rand_mode(1);
+      if (!this.randomize()) begin
+        __svtypes_ok = 0;
+      end
+      else begin
+        tag.rand_mode(0);
+        stop.rand_mode(0);
+        write.rand_mode(0);
+        address.rand_mode(0);
+        data.rand_mode(0);
+      end
+    end
+    tag.rand_mode(__svtypes_rand_tag);
+    stop.rand_mode(__svtypes_rand_stop);
+    write.rand_mode(__svtypes_rand_write);
+    address.rand_mode(__svtypes_rand_address);
+    data.rand_mode(__svtypes_rand_data);
+    __svtypes_layered_randomize_active = __svtypes_previous_layered_active;
+    __svtypes_layered_randomize_priority = __svtypes_previous_layered_priority;
+    return __svtypes_ok;
+  endfunction
 
   static function svtypes_pkg::encoding_descriptor svtypes_encoding_descriptor();
     svtypes_pkg::encoding_descriptor descriptor;
@@ -457,54 +457,6 @@ class MigrationResponse extends svtypes_pkg::sv_object;
   rand int tag;
   rand bit [0:0] stop;
   rand bit [31:0] data;
-
-  protected bit __svtypes_layered_randomize_active;
-  protected int __svtypes_layered_randomize_priority;
-  function bit svtypes_layered_randomize_active();
-    return __svtypes_layered_randomize_active;
-  endfunction
-  function int svtypes_layered_randomize_priority();
-    return __svtypes_layered_randomize_priority;
-  endfunction
-
-  virtual function int layered_randomize();
-    int __svtypes_ok;
-    bit __svtypes_previous_layered_active;
-    int __svtypes_previous_layered_priority;
-    int __svtypes_rand_tag;
-    int __svtypes_rand_stop;
-    int __svtypes_rand_data;
-    __svtypes_ok = 1;
-    __svtypes_previous_layered_active = __svtypes_layered_randomize_active;
-    __svtypes_previous_layered_priority = __svtypes_layered_randomize_priority;
-    __svtypes_layered_randomize_active = 1;
-    __svtypes_rand_tag = tag.rand_mode();
-    __svtypes_rand_stop = stop.rand_mode();
-    __svtypes_rand_data = data.rand_mode();
-    tag.rand_mode(0);
-    stop.rand_mode(0);
-    data.rand_mode(0);
-    if (__svtypes_ok) begin
-      __svtypes_layered_randomize_priority = 0;
-      tag.rand_mode(1);
-      stop.rand_mode(1);
-      data.rand_mode(1);
-      if (!this.randomize()) begin
-        __svtypes_ok = 0;
-      end
-      else begin
-        tag.rand_mode(0);
-        stop.rand_mode(0);
-        data.rand_mode(0);
-      end
-    end
-    tag.rand_mode(__svtypes_rand_tag);
-    stop.rand_mode(__svtypes_rand_stop);
-    data.rand_mode(__svtypes_rand_data);
-    __svtypes_layered_randomize_active = __svtypes_previous_layered_active;
-    __svtypes_layered_randomize_priority = __svtypes_previous_layered_priority;
-    return __svtypes_ok;
-  endfunction
 
   class MigrationResponse__svtypes_coverage;
     covergroup cg with function sample(MigrationResponse item);
@@ -688,7 +640,55 @@ class MigrationResponse extends svtypes_pkg::sv_object;
     endfunction
   endclass
 
-  // SvTypes support: descriptors, plusargs, display, and wire codecs.
+  // SvTypes support: layered randomization, descriptors, plusargs, display, and wire codecs.
+
+  protected bit __svtypes_layered_randomize_active;
+  protected int __svtypes_layered_randomize_priority;
+  function bit svtypes_layered_randomize_active();
+    return __svtypes_layered_randomize_active;
+  endfunction
+  function int svtypes_layered_randomize_priority();
+    return __svtypes_layered_randomize_priority;
+  endfunction
+
+  virtual function int layered_randomize();
+    int __svtypes_ok;
+    bit __svtypes_previous_layered_active;
+    int __svtypes_previous_layered_priority;
+    int __svtypes_rand_tag;
+    int __svtypes_rand_stop;
+    int __svtypes_rand_data;
+    __svtypes_ok = 1;
+    __svtypes_previous_layered_active = __svtypes_layered_randomize_active;
+    __svtypes_previous_layered_priority = __svtypes_layered_randomize_priority;
+    __svtypes_layered_randomize_active = 1;
+    __svtypes_rand_tag = tag.rand_mode();
+    __svtypes_rand_stop = stop.rand_mode();
+    __svtypes_rand_data = data.rand_mode();
+    tag.rand_mode(0);
+    stop.rand_mode(0);
+    data.rand_mode(0);
+    if (__svtypes_ok) begin
+      __svtypes_layered_randomize_priority = 0;
+      tag.rand_mode(1);
+      stop.rand_mode(1);
+      data.rand_mode(1);
+      if (!this.randomize()) begin
+        __svtypes_ok = 0;
+      end
+      else begin
+        tag.rand_mode(0);
+        stop.rand_mode(0);
+        data.rand_mode(0);
+      end
+    end
+    tag.rand_mode(__svtypes_rand_tag);
+    stop.rand_mode(__svtypes_rand_stop);
+    data.rand_mode(__svtypes_rand_data);
+    __svtypes_layered_randomize_active = __svtypes_previous_layered_active;
+    __svtypes_layered_randomize_priority = __svtypes_previous_layered_priority;
+    return __svtypes_ok;
+  endfunction
 
   static function svtypes_pkg::encoding_descriptor svtypes_encoding_descriptor();
     svtypes_pkg::encoding_descriptor descriptor;
@@ -809,66 +809,6 @@ class MigrationObservation extends svtypes_pkg::sv_object;
   rand bit [0:0] write;
   rand bit [7:0] address;
   rand bit [31:0] data;
-
-  protected bit __svtypes_layered_randomize_active;
-  protected int __svtypes_layered_randomize_priority;
-  function bit svtypes_layered_randomize_active();
-    return __svtypes_layered_randomize_active;
-  endfunction
-  function int svtypes_layered_randomize_priority();
-    return __svtypes_layered_randomize_priority;
-  endfunction
-
-  virtual function int layered_randomize();
-    int __svtypes_ok;
-    bit __svtypes_previous_layered_active;
-    int __svtypes_previous_layered_priority;
-    int __svtypes_rand_tag;
-    int __svtypes_rand_stop;
-    int __svtypes_rand_write;
-    int __svtypes_rand_address;
-    int __svtypes_rand_data;
-    __svtypes_ok = 1;
-    __svtypes_previous_layered_active = __svtypes_layered_randomize_active;
-    __svtypes_previous_layered_priority = __svtypes_layered_randomize_priority;
-    __svtypes_layered_randomize_active = 1;
-    __svtypes_rand_tag = tag.rand_mode();
-    __svtypes_rand_stop = stop.rand_mode();
-    __svtypes_rand_write = write.rand_mode();
-    __svtypes_rand_address = address.rand_mode();
-    __svtypes_rand_data = data.rand_mode();
-    tag.rand_mode(0);
-    stop.rand_mode(0);
-    write.rand_mode(0);
-    address.rand_mode(0);
-    data.rand_mode(0);
-    if (__svtypes_ok) begin
-      __svtypes_layered_randomize_priority = 0;
-      tag.rand_mode(1);
-      stop.rand_mode(1);
-      write.rand_mode(1);
-      address.rand_mode(1);
-      data.rand_mode(1);
-      if (!this.randomize()) begin
-        __svtypes_ok = 0;
-      end
-      else begin
-        tag.rand_mode(0);
-        stop.rand_mode(0);
-        write.rand_mode(0);
-        address.rand_mode(0);
-        data.rand_mode(0);
-      end
-    end
-    tag.rand_mode(__svtypes_rand_tag);
-    stop.rand_mode(__svtypes_rand_stop);
-    write.rand_mode(__svtypes_rand_write);
-    address.rand_mode(__svtypes_rand_address);
-    data.rand_mode(__svtypes_rand_data);
-    __svtypes_layered_randomize_active = __svtypes_previous_layered_active;
-    __svtypes_layered_randomize_priority = __svtypes_previous_layered_priority;
-    return __svtypes_ok;
-  endfunction
 
   class MigrationObservation__svtypes_coverage;
     covergroup cg with function sample(MigrationObservation item);
@@ -1134,7 +1074,67 @@ class MigrationObservation extends svtypes_pkg::sv_object;
     endfunction
   endclass
 
-  // SvTypes support: descriptors, plusargs, display, and wire codecs.
+  // SvTypes support: layered randomization, descriptors, plusargs, display, and wire codecs.
+
+  protected bit __svtypes_layered_randomize_active;
+  protected int __svtypes_layered_randomize_priority;
+  function bit svtypes_layered_randomize_active();
+    return __svtypes_layered_randomize_active;
+  endfunction
+  function int svtypes_layered_randomize_priority();
+    return __svtypes_layered_randomize_priority;
+  endfunction
+
+  virtual function int layered_randomize();
+    int __svtypes_ok;
+    bit __svtypes_previous_layered_active;
+    int __svtypes_previous_layered_priority;
+    int __svtypes_rand_tag;
+    int __svtypes_rand_stop;
+    int __svtypes_rand_write;
+    int __svtypes_rand_address;
+    int __svtypes_rand_data;
+    __svtypes_ok = 1;
+    __svtypes_previous_layered_active = __svtypes_layered_randomize_active;
+    __svtypes_previous_layered_priority = __svtypes_layered_randomize_priority;
+    __svtypes_layered_randomize_active = 1;
+    __svtypes_rand_tag = tag.rand_mode();
+    __svtypes_rand_stop = stop.rand_mode();
+    __svtypes_rand_write = write.rand_mode();
+    __svtypes_rand_address = address.rand_mode();
+    __svtypes_rand_data = data.rand_mode();
+    tag.rand_mode(0);
+    stop.rand_mode(0);
+    write.rand_mode(0);
+    address.rand_mode(0);
+    data.rand_mode(0);
+    if (__svtypes_ok) begin
+      __svtypes_layered_randomize_priority = 0;
+      tag.rand_mode(1);
+      stop.rand_mode(1);
+      write.rand_mode(1);
+      address.rand_mode(1);
+      data.rand_mode(1);
+      if (!this.randomize()) begin
+        __svtypes_ok = 0;
+      end
+      else begin
+        tag.rand_mode(0);
+        stop.rand_mode(0);
+        write.rand_mode(0);
+        address.rand_mode(0);
+        data.rand_mode(0);
+      end
+    end
+    tag.rand_mode(__svtypes_rand_tag);
+    stop.rand_mode(__svtypes_rand_stop);
+    write.rand_mode(__svtypes_rand_write);
+    address.rand_mode(__svtypes_rand_address);
+    data.rand_mode(__svtypes_rand_data);
+    __svtypes_layered_randomize_active = __svtypes_previous_layered_active;
+    __svtypes_layered_randomize_priority = __svtypes_previous_layered_priority;
+    return __svtypes_ok;
+  endfunction
 
   static function svtypes_pkg::encoding_descriptor svtypes_encoding_descriptor();
     svtypes_pkg::encoding_descriptor descriptor;

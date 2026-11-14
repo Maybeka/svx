@@ -97,11 +97,10 @@ class TypeBinding:
     python_args: tuple[Any, ...] = ()
     python_kwargs: tuple[tuple[str, Any], ...] = ()
 
-    def runtime_spec(self) -> dict[str, Any]:
-        result = {
-            "unified_type_name": self.unified_type_name,
-            "encoding_descriptor": dict(self.encoding_descriptor),
-        }
+    def runtime_spec(self, *, audit: bool = True) -> dict[str, Any]:
+        result = {"unified_type_name": self.unified_type_name} if audit else {}
+        if audit:
+            result["encoding_descriptor"] = dict(self.encoding_descriptor)
         if self.svtypes_identity_json is not None:
             result["svtypes"] = json.loads(self.svtypes_identity_json)
         else:
@@ -321,7 +320,7 @@ def _identifier(value: str, where: str) -> str:
     return value
 
 
-def _codec_from_spec(spec: dict[str, Any]):
+def _codec_from_spec(spec: dict[str, Any], **options):
     """Construct a codec from a non-executable public declaration reference."""
 
     identity = spec.get("svtypes")
@@ -333,7 +332,8 @@ def _codec_from_spec(spec: dict[str, Any]):
             from .struct_contract import validate_struct_metadata
             validate_struct_metadata(identity, where='SVX manifest type')
             annotation = svtypes.type_spec_from_identity(identity, location="SVX manifest type")
-            return svtypes.materialize_type_spec(annotation, location="SVX manifest type")
+            return (annotation(**options) if options else
+                    svtypes.materialize_type_spec(annotation, location="SVX manifest type"))
         except Exception as error:
             raise SVXInheritanceError(
                 f"SvTypes declaration identity cannot be materialized: {error}"
@@ -354,7 +354,7 @@ def _codec_from_spec(spec: dict[str, Any]):
         raise SVXInheritanceError(
             f"SvTypes declaration factory {module_name}:{symbol} is unavailable"
         )
-    codec = factory(*args, **kwargs)
+    codec = factory(*args, **(kwargs | options))
     if not callable(getattr(codec, "sv_decl", None)):
         raise SVXInheritanceError(
             f"SvTypes declaration {module_name}:{symbol} does not provide an SV declaration"
@@ -2084,7 +2084,7 @@ def _emit_python_root_sv_view(manifest: Manifest, source: ForeignClass, root: Fo
         "    __svx_guard_descendant_initializers__ = True",
         f"    __svx_constructor_python_portions__ = {tuple(portion.canonical_id for portion in python_portions)!r}",
         f"    __svx_python_callback_portions__ = {callback_portions!r}",
-        *(f"    {field.name} = {aliases['_codec_from_spec']}({field.type_binding.runtime_spec()!r})"
+        *(f"    {field.name} = {aliases['_codec_from_spec']}({field.type_binding.runtime_spec(audit=False)!r}, cov=False)"
           for portion in (*inherited_sv_sources, source) for field in portion.fields),
         "",
         f"    def __init__({signature}):",
@@ -2822,7 +2822,7 @@ def _emit_python_mirrors(manifest: Manifest, *, register_sv_subclasses: bool | f
                     "",
                     f"class {mirror_name}(SVMirror):",
                     f"    \"\"\"Executable Python base view of {source.symbol}.\"\"\"",
-                    *(f"    {field.name} = _codec_from_spec({field.type_binding.runtime_spec()!r})"
+                    *(f"    {field.name} = _codec_from_spec({field.type_binding.runtime_spec(audit=False)!r}, cov=False)"
                       for _portion, field in source_fields.values()),
                     f"    __svx_foreign_class_id__ = {source.canonical_id!r}",
                     *(["    __svx_guard_descendant_initializers__ = True"] if source.constructor is not None else []),
@@ -7684,7 +7684,7 @@ def obsolete_generated_sources(output_dir: Path, sources: dict, inventory: str) 
 
 
 @measured('Generated output preflight')
-def validate_generated_sources(sources: dict, output_dir: Path, inventory: str | None = None, *, overwrite: bool = False) -> list[Path]:
+def validate_generated_sources(sources: dict, output_dir: Path, inventory: str | None = None, *, overwrite: bool = False, protect: bool = False) -> list[Path]:
     """Preflight ownership and paths before changing a generated output set."""
 
     root = output_dir.resolve()
@@ -7692,7 +7692,8 @@ def validate_generated_sources(sources: dict, output_dir: Path, inventory: str |
     if inventory is not None:
         targets.append(output_dir / inventory)
         from .generated_ownership import baseline_name
-        targets.append(output_dir / baseline_name(inventory))
+        if protect:
+            targets.append(output_dir / baseline_name(inventory))
     for path in targets:
         if not path.resolve().is_relative_to(root):
             raise SVXInheritanceError(f"generated target escapes output directory: {path}")
@@ -7714,7 +7715,8 @@ def validate_generated_sources(sources: dict, output_dir: Path, inventory: str |
         )):
             raise SVXInheritanceError(f"refusing to delete non-generated file {path}")
     from .generated_ownership import protect_baseline
-    protect_baseline(output_dir, inventory, sources, obsolete, overwrite=overwrite)
+    if protect:
+        protect_baseline(output_dir, inventory, sources, obsolete, overwrite=overwrite)
     return obsolete
 
 
@@ -7729,8 +7731,8 @@ def validate_output_path(path: Path) -> None:
 
 
 @measured('Generated file publication')
-def write_generated_sources(sources: dict, output_dir: Path, inventory: str, *, overwrite: bool = False) -> list[Path]:
-    obsolete = validate_generated_sources(sources, output_dir, inventory, overwrite=overwrite)
+def write_generated_sources(sources: dict, output_dir: Path, inventory: str, *, overwrite: bool = False, protect: bool = False) -> list[Path]:
+    obsolete = validate_generated_sources(sources, output_dir, inventory, overwrite=overwrite, protect=protect)
     written: list[Path] = []
     for relative_path, text in sources.items():
         path = output_dir / relative_path
@@ -7743,7 +7745,8 @@ def write_generated_sources(sources: dict, output_dir: Path, inventory: str, *, 
             path.unlink()
     write_text_atomic(output_dir / inventory, generated_inventory_text(sources))
     from .generated_ownership import baseline_name, baseline_text
-    write_text_atomic(output_dir / baseline_name(inventory), baseline_text(sources))
+    if protect:
+        write_text_atomic(output_dir / baseline_name(inventory), baseline_text(sources))
     return written
 
 
@@ -7788,9 +7791,9 @@ def recover_obsolete_artifacts(previous: dict, artifact_path: Path, output_dir: 
     return sorted(recovered)
 
 
-def write_python_mirrors(manifest: Manifest, output_dir: Path, *, overwrite: bool = False) -> list[Path]:
+def write_python_mirrors(manifest: Manifest, output_dir: Path, *, overwrite: bool = False, protect: bool = False) -> list[Path]:
     return write_generated_sources(
-        emit_python_mirrors(manifest), output_dir, ".svx-generated-python.json", overwrite=overwrite
+        emit_python_mirrors(manifest), output_dir, ".svx-generated-python.json", overwrite=overwrite, protect=protect
     )
 
 
@@ -8059,6 +8062,21 @@ class _CallContract:
         self.parameter_names = frozenset(name for name, _, _ in self.parameters)
         self.request_names = frozenset(name for name, _ in self.request_fields)
         self.return_names = frozenset({'result', _return_slot_name(self.parameter_names)} - self.parameter_names)
+
+    def same_signature(self, other):
+        """Optional audit snapshots are not part of the execution contract."""
+        def execution_fields(entries):
+            return tuple((*entry[:-1], {key: value for key, value in entry[-1].items()
+                                       if key != 'encoding_descriptor'}) for entry in entries)
+        for field in dataclass_fields(self):
+            if not field.compare:
+                continue
+            left, right = getattr(self, field.name), getattr(other, field.name)
+            if field.name in {'parameters', 'request_fields', 'response_fields'}:
+                left, right = execution_fields(left), execution_fields(right)
+            if left != right:
+                return False
+        return True
 
 
 @dataclass(frozen=True)
@@ -8483,7 +8501,7 @@ def register_contract(contract: dict[str, dict[str, Any]]) -> None:
                                       for _, direction, _ in normalized.parameters):
             raise SVXInheritanceError(f'generated call contract {method_id} ref_root_calls requires ref parameters')
         existing = _method_contracts.get(method_id)
-        if existing is not None and existing != normalized:
+        if existing is not None and not existing.same_signature(normalized):
             raise SVXInheritanceError(f"conflicting SvTypes contract for {method_id}")
         if existing is None:
             _method_contracts[method_id] = normalized
@@ -8580,7 +8598,8 @@ def _call_record_schema(
             "SvTypes 1.0 generated-call contract is unavailable: "
             "missing public RecordSchema"
         )
-    codecs = tuple((name, _svtypes_codec(spec)) for name, spec in fields)
+    codecs = tuple((name, _codec_from_spec(spec, rand=False, cov=False, plusarg=False, dump=False))
+                   for name, spec in fields)
     record_id = _call_record_type_id(method_id, kind)
     class_name = _call_record_class_name(method_id, kind)
     try:
@@ -8640,7 +8659,7 @@ def register_constructor(
         _normalize_call_fields(class_id, "constructor", fields), ()
     )
     existing = _constructor_contracts.get(class_id)
-    if existing is not None and existing != normalized:
+    if existing is not None and not existing.same_signature(normalized):
         raise SVXInheritanceError(f"conflicting SvTypes constructor contract for {class_id}")
     if existing is None:
         _constructor_contracts[class_id] = normalized
@@ -8686,6 +8705,8 @@ def validate_generated_contracts() -> None:
             fields = [(name, spec) for name, _, spec in contract.parameters]
             fields.extend((*contract.request_fields, *contract.response_fields))
             for name, spec in fields:
+                if 'encoding_descriptor' not in spec:
+                    continue  # New generated snapshots are loaded only below.
                 key = json.dumps(spec, sort_keys=True)
                 if key in seen:
                     continue
@@ -8694,6 +8715,18 @@ def validate_generated_contracts() -> None:
                 except SVXInheritanceError as error:
                     raise SVXInheritanceError(f'generated contract audit {owner}.{name}: {error}') from error
                 seen.add(key)
+    import sys
+    for module in tuple(sys.modules.values()):
+        audit_module = vars(module).get('__svx_audit_module__') if module is not None else None
+        if not isinstance(audit_module, str):
+            continue
+        owner = 'snapshots'
+        try:
+            snapshots = importlib.import_module(audit_module).snapshots
+            for owner, spec in snapshots:
+                _svtypes_codec(spec, checked=True)
+        except Exception as error:
+            raise SVXInheritanceError(f'generated contract audit {audit_module} ({owner}): {error}') from error
 
 
 def _validate_remote_ref_target(target_type_name: str, value: Any) -> None:

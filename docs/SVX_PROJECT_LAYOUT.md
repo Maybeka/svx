@@ -3,7 +3,7 @@
 This is the current source map, not a proposed target tree. Architectural
 ownership is defined in [the specification](SVX_SPEC.md); build and release
 rules are defined in [shared setup](../examples/RUNNING_EXAMPLES.md) and
-[the release contract](RELEASE_1.0.0.md).
+[the release contract](RELEASE.md).
 
 | Location | Responsibility |
 |---|---|
