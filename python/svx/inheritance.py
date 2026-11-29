@@ -354,11 +354,40 @@ def _codec_from_spec(spec: dict[str, Any], **options):
         raise SVXInheritanceError(
             f"SvTypes declaration factory {module_name}:{symbol} is unavailable"
         )
-    codec = factory(*args, **(kwargs | options))
+    codec = factory(*args, **kwargs)
     if not callable(getattr(codec, "sv_decl", None)):
         raise SVXInheritanceError(
             f"SvTypes declaration {module_name}:{symbol} does not provide an SV declaration"
         )
+    if options:
+        import copy
+        from dataclasses import asdict
+        from svtypes import TypeBase
+        from svtypes.object import ObjectDescriptor
+
+        if isinstance(codec, ObjectDescriptor):
+            # Object slots support rand, but have no value-field instrumentation.
+            unsupported = [name for name, value in options.items() if name != 'rand'
+                           and not (name in ('cov', 'dump', 'plusarg', 'randc') and value is False)]
+            if unsupported:
+                raise SVXInheritanceError(
+                    f"SvTypes object field {module_name}:{symbol} does not support {unsupported}")
+            result = copy.deepcopy(codec)
+            if 'rand' in options:
+                result.rand = options['rand']
+            return result
+        if not isinstance(codec, TypeBase):
+            raise SVXInheritanceError(
+                f"SvTypes declaration {module_name}:{symbol} cannot apply field policies: "
+                f"expected TypeBase, got {type(codec).__name__}"
+            )
+        # A user factory owns its signature and may return a shared declaration.
+        # Reinitialize only the public policy base of an independent copy.
+        policies = asdict(codec.field_options) | options
+        if options.get('rand') is False:
+            policies['randc'] = False
+        codec = copy.deepcopy(codec)
+        TypeBase.__init__(codec, **policies)
     return codec
 
 
@@ -1850,6 +1879,8 @@ def _contract_data(method: Method) -> dict[str, Any]:
         ),
         "external_targets": external_targets,
     }
+    if _callback_output_parameters(method):
+        result['callback_output_defaults'] = True
     if _has_sv_task_borrow_layout(method):
         result['ref_task_borrows'] = True
     if _has_sv_function_borrow_layout(method):
@@ -2554,6 +2585,20 @@ def _response_parameters(method: Method) -> tuple[Parameter, ...]:
         for parameter in method.parameters
         if parameter.direction in {"output", "inout"}
     )
+
+
+def _callback_output_parameters(method: Method) -> tuple[Parameter, ...]:
+    if not (method.virtual or method.canonical_id.startswith('py://')):
+        return ()
+    if not any(p.direction == 'output' for p in method.parameters):
+        return ()
+    # These are initialized SV formals, not the caller's output destinations.
+    return tuple(p for p in method.parameters if p.direction in {'input', 'output', 'inout'})
+
+
+def _callback_record_kind(callback_fields, response_fields):
+    # A void method with only output/inout formals can reuse its response record.
+    return 'response' if tuple(callback_fields) == tuple(response_fields) else 'callback'
 
 
 def _vif_module_parts(binding: HandleBinding) -> tuple[str, ...]:
@@ -3659,6 +3704,9 @@ def _manifest_sv_record_types(manifest: Manifest) -> list[type]:
             )
             if method.return_type is not None:
                 response += ((_method_return_slot(method), method.return_type),)
+            callback = tuple((p.name, p.type_binding) for p in _callback_output_parameters(method))
+            if callback and _callback_record_kind(callback, response) == 'callback':
+                records.append(_sv_record_type(method.canonical_id, 'callback', callback))
             if request:
                 records.append(_sv_record_type(method.canonical_id, "request", request))
             if response:
@@ -4186,6 +4234,14 @@ def _emit_sv_outbound_method(method: Method, *, python_base: bool = False, pytho
     parameters = _sv_parameters(method)
     inputs = _request_parameters(method)
     outputs = _response_parameters(method)
+    callback_inputs = _callback_output_parameters(method)
+    request_kind = 'request'
+    if callback_inputs:
+        inputs = callback_inputs
+        response_names = [p.name for p in outputs]
+        if method.return_type is not None:
+            response_names.append(_method_return_slot(method))
+        request_kind = _callback_record_kind((p.name for p in inputs), response_names)
     has_response = bool(outputs or method.return_type is not None)
     refs = tuple(parameter for parameter in method.parameters if parameter.direction in {'ref', 'const ref'})
     from .ref_roots import supports_root_call, emit_root_call, root_routes, has_native_self, receiver_capability
@@ -4213,7 +4269,7 @@ def _emit_sv_outbound_method(method: Method, *, python_base: bool = False, pytho
     if has_response:
         lines.append(f"      int {offset};")
     if inputs:
-        lines.append(f"      {_call_record_class_name(method.canonical_id, 'request')} {req};")
+        lines.append(f"      {_call_record_class_name(method.canonical_id, request_kind)} {req};")
     if has_response:
         lines.append(f"      {_call_record_class_name(method.canonical_id, 'response')} {rsp};")
     if method.return_type is not None:
@@ -4231,7 +4287,8 @@ def _emit_sv_outbound_method(method: Method, *, python_base: bool = False, pytho
     if reserve_receiver and not python_static:
         lines.append("      this.__svx_reserve_early_receiver();")
     if inputs:
-        lines.extend(["      // Pack declared input values through the generated SvTypes request record.",
+        lines.extend(["      // Pack SV formals at entry, including initialized output values." if callback_inputs else
+                      "      // Pack declared input values through the generated SvTypes request record.",
                       f"      {req} = new();"])
         for parameter in inputs:
             value = parameter.name if parameter.handle is None else f"{_handle_adapter_name(parameter.handle)}::encode({parameter.name})"
@@ -8053,6 +8110,10 @@ class _CallContract:
     ref_native_methods: tuple[str, ...] = ()
     ref_native_paths: tuple[tuple[str, str, tuple[str, ...]], ...] = ()
     ref_function_borrows: bool = False
+    callback_output_defaults: bool = False
+    callback_schema: Any | None = dataclass_field(default=None, init=False, compare=False, repr=False)
+    callback_fields: tuple[tuple[str, dict[str, Any]], ...] = dataclass_field(default=(), init=False, compare=False, repr=False)
+    callback_kind: str = dataclass_field(default='request', init=False, compare=False, repr=False)
     parameter_names: frozenset[str] = dataclass_field(init=False, compare=False, repr=False)
     request_names: frozenset[str] = dataclass_field(init=False, compare=False, repr=False)
     return_names: frozenset[str] = dataclass_field(init=False, compare=False, repr=False)
@@ -8060,6 +8121,10 @@ class _CallContract:
 
     def __post_init__(self):
         self.parameter_names = frozenset(name for name, _, _ in self.parameters)
+        if self.callback_output_defaults:
+            self.callback_fields = tuple((name, spec) for name, direction, spec in self.parameters
+                                         if direction in {'input', 'output', 'inout'})
+            self.callback_kind = _callback_record_kind(self.callback_fields, self.response_fields)
         self.request_names = frozenset(name for name, _ in self.request_fields)
         self.return_names = frozenset({'result', _return_slot_name(self.parameter_names)} - self.parameter_names)
 
@@ -8104,6 +8169,7 @@ class _PreparedCallSchema:
         self.field_names = frozenset(name for name, _ in fields)
         self.validators = tuple((name, validator) for name, codec in codecs
                                 if (validator := _remote_ref_validator(codec)) is not None)
+        self.validators_by_name = dict(self.validators)
         self.pack_with_context = self._accepts_context(schema.pack)
         self.unpack_with_context = self._accepts_context(schema.unpack)
 
@@ -8461,7 +8527,10 @@ def register_contract(contract: dict[str, dict[str, Any]]) -> None:
                 for item in ref_native_paths) or len(set(ref_native_paths)) != len(ref_native_paths)
                 or ref_native_paths and not ref_root_calls):
             raise SVXInheritanceError(f'generated call contract {method_id} ref_native_paths must contain unique fixed member paths paired with ref_root_calls')
-        signature_keys = set(signature) - {"timing", "ref_task_borrows", "ref_function_borrows", "ref_root_calls", "ref_receiver_calls", "ref_lease_calls", "ref_root_self", "ref_native_fields", "ref_native_methods", "ref_native_paths"}
+        output_defaults = signature.get('callback_output_defaults', False)
+        if type(output_defaults) is not bool:
+            raise SVXInheritanceError(f'generated call contract {method_id} callback_output_defaults must be a boolean')
+        signature_keys = set(signature) - {"timing", "callback_output_defaults", "ref_task_borrows", "ref_function_borrows", "ref_root_calls", "ref_receiver_calls", "ref_lease_calls", "ref_root_self", "ref_native_fields", "ref_native_methods", "ref_native_paths"}
         if signature_keys not in (
             {"parameters", "request", "response"},
             {"parameters", "request", "response", "external_targets"},
@@ -8482,6 +8551,7 @@ def register_contract(contract: dict[str, dict[str, Any]]) -> None:
             _normalize_call_fields(method_id, "request", signature["request"]),
             _normalize_call_fields(method_id, "response", signature["response"]),
             timing=timing,
+            callback_output_defaults=output_defaults,
             ref_task_borrows=ref_task_borrows,
             ref_function_borrows=ref_function_borrows,
             ref_root_calls=ref_root_calls,
@@ -8832,6 +8902,15 @@ def _remote_ref_validator(codec):
             return item
         if kind == "object_ref":
             return visit(svtypes.schema_descriptor(item).to_dict()["schema"], item, seen)
+        if kind == "struct":
+            values = svtypes.read_value(item) if isinstance(item, svtypes.SvStruct) else item
+            if isinstance(values, Mapping):
+                normalized = dict(values)
+                for field in node.get("fields", []):
+                    name = field["name"]
+                    if name in values:
+                        normalized[name] = visit(field["type"], values[name], seen)
+                return normalized
         if kind in {"object", "struct"}:
             identity = id(item)
             if identity in seen:
@@ -9136,7 +9215,7 @@ def _checked_sv_call_gateway(method_id):
 def _invoke_sv_call(method_id, values, exchange, prepare_refs=None, receiver_id=None):
     """Apply the public SvTypes direction contract around the wire exchange."""
     import svtypes
-    from .declarations import Inout, Output
+    from .declarations import Inout, Output, SVMirror
 
     contract = _method_contracts.get(method_id)
     if not isinstance(contract, _CallContract):
@@ -9152,16 +9231,24 @@ def _invoke_sv_call(method_id, values, exchange, prepare_refs=None, receiver_id=
         raise TypeError(f"invalid inheritance call {method_id} arguments: " + '; '.join(details))
     actuals, legacy, output_requests = {}, [], {}
     _checked_call_signature(contract, method_id)
+    normalizers = (_contract_schema(contract, method_id, 'request').validators_by_name
+                   if contract.request_fields else {})
     for name, direction, spec in contract.parameters:
         actual = values[name]
+        normalize = normalizers.get(name)
         if direction in {'output', 'inout'} and isinstance(actual, (Output, Inout)):
             holder = _copyout_holder(direction, actual, where=f'inheritance argument {name}')
             actual = _svtypes_codec(spec)
             if holder._svx_copyout_is_set:
-                svtypes.write_value(actual, _encode_vif_view(holder.value))
+                value = _encode_vif_view(holder.value)
+                if normalize is not None:
+                    value = normalize(value)
+                svtypes.write_value(actual, value)
             legacy.append((holder, actual))
         elif direction == 'input':
             actual = _encode_vif_view(actual)
+            if normalize is not None and isinstance(actual, (SVMirror, list, tuple, dict)):
+                actual = normalize(actual)
         actuals[name] = actual
         if direction == 'output' and name in contract.request_names:
             output_requests[name] = svtypes.read_value(actual)
@@ -9373,7 +9460,8 @@ def _dispatch_python_call(object_id: int, method_id: str, payload: bytes, *, ref
     checked_formals = ref_bindings is not None or (target is not None and _uses_checked_parameter_contract(target))
     if checked_formals:
         _check_callback_directions(target, contract, method_id)
-    request_schema = _contract_schema(contract, method_id, "request")
+    request_fields = contract.callback_fields if contract.callback_output_defaults else contract.request_fields
+    request_schema = _contract_schema(contract, method_id, contract.callback_kind)
     if request_schema is None:
         if payload:
             raise SVXInheritanceError(
@@ -9382,11 +9470,11 @@ def _dispatch_python_call(object_id: int, method_id: str, payload: bytes, *, ref
         request_values: dict[str, Any] = {}
     else:
         request = _unpack_call_record(request_schema, payload)
-        _validate_record_fields(request, contract.request_fields, schema=request_schema)
+        _validate_record_fields(request, request_fields, schema=request_schema)
         request_values = {
             name: (_record_field(request, name) if checked_formals else
                    _decode_vif_view(_record_field(request, name)))
-            for name, _ in contract.request_fields
+            for name, _ in request_fields
         }
     from .declarations import Inout, Output
 
@@ -9415,20 +9503,22 @@ def _dispatch_python_call(object_id: int, method_id: str, payload: bytes, *, ref
             holders[name] = holder
             arguments.append(holder)
         else:
-            holder = Output()
+            holder = Output(request_values[name]) if contract.callback_output_defaults else Output()
             holders[name] = holder
             arguments.append(holder)
     if checked_formals:
         import svtypes
 
         with svtypes.checked_library_sources(*_checked_bridge_sources(instance)):
-            result = svtypes.run_checked(target, *arguments)
+            initials = ({name: request_values[name] for name, direction, _ in contract.parameters
+                         if direction == 'output'} if contract.callback_output_defaults else None)
+            result = svtypes.run_with_variable_formals(target, initials, *arguments)
     elif checked_body or (contract.timing == 'function' and target is not None):
         import svtypes
 
         with svtypes.checked_library_sources(*_checked_bridge_sources(instance)):
-            result = (svtypes.run_checked(target, *arguments) if target is not None else
-                      svtypes.run_checked(foreign_dispatch, method_name, *arguments))
+            result = (svtypes.run_with_variable_calls(target, *arguments) if target is not None else
+                      svtypes.run_with_variable_calls(foreign_dispatch, method_name, *arguments))
     else:
         result = target(*arguments) if target is not None else foreign_dispatch(method_name, *arguments)
     response_schema = _contract_schema(contract, method_id, "response")

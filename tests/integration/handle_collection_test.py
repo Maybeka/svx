@@ -23,8 +23,8 @@ def references(value):
     if isinstance(value, list):
         return [references(item) for item in value]
     reference = getattr(value, '_svx_remote_reference', value)
-    if reference.object_number:
-        assert value._svx_vif_target_type_name == 'sv-vif://handle_collection_if/master'
+    assert isinstance(reference, svtypes.RemoteRefValue)
+    assert reference.target_type_name == 'sv-vif://handle_collection_if/master'
     return reference
 
 
@@ -56,6 +56,8 @@ class ConstructorDerived(ConstructorStub):
         output = svx.Output()
         self.get_ports(output)
         assert references(output.value) == references(ports)
+        assert all(port._svx_vif_target_type_name == 'sv-vif://handle_collection_if/master'
+                   for port in ports if references(port).object_number)
         self.arguments = (items, groups, ports)
         _constructed.append(self)
 
@@ -65,34 +67,34 @@ class Derived(OwnerStub):
     @svx.inheritance_method
     def vif_queue_echo(self, values: svtypes.Queue[Vif], result: svx.Output[svtypes.Queue[Vif]]) -> svx.Function:
         super().vif_queue_echo(values, result)
-        checked_vif(values, result.value)
+        checked_vif(values.value, result.value)
 
     @svx.inheritance_method
     def vif_dynamic_echo(self, values: svtypes.DynArray[Vif], result: svx.Output[svtypes.DynArray[Vif]]) -> svx.Function:
         super().vif_dynamic_echo(values, result)
-        checked_vif(values, result.value)
+        checked_vif(values.value, result.value)
 
     @svx.inheritance_method
     def vif_fixed_echo(self, values: svtypes.Array[Vif, 2], result: svx.Output[svtypes.Array[Vif, 2]]) -> svx.Function:
         super().vif_fixed_echo(values, result)
-        checked_vif(values, result.value)
+        checked_vif(values.value, result.value)
 
     @svx.inheritance_method
     def vif_associative_echo(self, values: svtypes.AssocArray[svtypes.String, Vif], result: svx.Output[svtypes.AssocArray[svtypes.String, Vif]]) -> svx.Function:
         super().vif_associative_echo(values, result)
-        checked_vif(values, result.value)
+        checked_vif(values.value, result.value)
 
     @svx.inheritance_method
     def vif_nested_echo(self, values: svtypes.AssocArray[svtypes.String, svtypes.Queue[Vif]], result: svx.Output[svtypes.AssocArray[svtypes.String, svtypes.Queue[Vif]]]) -> svx.Function:
         super().vif_nested_echo(values, result)
-        checked_vif(values, result.value)
+        checked_vif(values.value, result.value)
 
     @svx.inheritance_method
     def vif_transform(self, values: svtypes.Queue[Vif], observed: svx.Output[svtypes.Queue[Vif]],
                       changed: svx.Inout[svtypes.Queue[Vif]]) -> svx.Function:
         super().vif_transform(values, observed, changed)
-        assert references(observed.value) == references(changed.value) == references(values)
-        checked_vif(values, observed.value)
+        assert references(observed.value) == references(changed.value) == references(values.value)
+        checked_vif(values.value, observed.value)
 
     @svx.inheritance_method
     def queue_echo(self, values: svtypes.Queue[Item]) -> svx.Function[svtypes.Queue[Item]]:

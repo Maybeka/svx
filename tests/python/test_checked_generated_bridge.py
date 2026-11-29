@@ -77,6 +77,7 @@ assert inheritance._method_contracts['svpkg://checked_sv_helpers_pkg#update'].pa
 
 mode = sys.argv[1]
 calls = []
+saved = []
 failure = RuntimeError('native failed')
 
 def untyped(value):
@@ -95,9 +96,9 @@ class PythonDriver(Driver):
         assert scratch.value == seed.value
         assert subtotal.value == 2 * seed.value
         if mode == 'saved':
-            forbidden = observed
+            saved.append(observed)
         if mode == 'untyped':
-            untyped(seed)
+            assert untyped(seed) == 3
 
 def remote(*args, **kwargs):
     method, payload = args[-2:]
@@ -120,26 +121,24 @@ _native.inheritance_call_sv_static = remote
 runtime.codec_session = lambda: None
 method = 'sv://checked_sv_directions_pkg/Driver#callback'
 contract = inheritance._method_contracts[method]
-schema = inheritance._contract_schema(contract, method, 'request')
+schema = inheritance._contract_schema(contract, method, contract.callback_kind)
 request = inheritance._pack_call_record(schema, inheritance._record_value(
-    schema, contract.request_fields, {'seed': 3, 'total': 10}))
-if mode == 'normal':
+    schema, contract.callback_fields, {'seed': 3, 'observed': 0, 'total': 10}))
+if mode != 'failure':
     payload = inheritance.dispatch_python_call(1, method, request)
     response = inheritance._unpack_call_record(inheritance._contract_schema(contract, method, 'response'), payload)
     assert inheritance._record_field(response, 'observed') == 3
     assert inheritance._record_field(response, 'total') == 13
     assert len(calls) == 3
-elif mode == 'failure':
+    if mode == 'saved':
+        with pytest.raises(svtypes.CheckedAccessError, match='scope has closed'):
+            untyped(saved[0])
+else:
     with pytest.raises(RuntimeError) as error:
         inheritance.dispatch_python_call(1, method, request)
     assert error.value.__cause__ is failure
     assert 'native failed' in str(error.value)
     assert len(calls) == 1
-else:
-    message = 'cannot be stored' if mode == 'saved' else 'parameter has no variable carrier contract'
-    with pytest.raises(svtypes.CheckedAccessError, match=message):
-        inheritance.dispatch_python_call(1, method, request)
-    assert len(calls) == 3
 print('CHECKED_GENERATED_BRIDGE_PASS', mode)
 ''', encoding='utf-8')
     env = dict(os.environ, PYTHONPATH=os.pathsep.join((str(repo / 'python'),

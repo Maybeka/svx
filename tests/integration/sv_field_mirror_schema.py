@@ -76,6 +76,7 @@ def manifest_data(*, include_shadowing_fields=False, include_four_state=False,
             'encoding_descriptor': svtypes.encoding_descriptor(fixed).to_dict(),
         }})
     if include_nested_fields:
+        from svx.ref_layout import declared_ref_layout
         for name, annotation in (
             ('nested_values', svtypes.Queue[svtypes.Queue[svtypes.Int]]),
             ('nested_dynamic', svtypes.DynArray[svtypes.DynArray[svtypes.Int]]),
@@ -83,7 +84,7 @@ def manifest_data(*, include_shadowing_fields=False, include_four_state=False,
             ('fixed_matrix', svtypes.Array[svtypes.Array[svtypes.Int, 2], 2]),
         ):
             nested = annotation()
-            base['fields'].append({'name': name, 'type': {
+            base['fields'].append({'name': name, 'ref_layout': declared_ref_layout(nested, where=name), 'type': {
                 'unified_type_name': svtypes.unified_type_name(nested),
                 'svtypes': svtypes.type_spec_identity(annotation),
                 'sv': svtypes.sv_type_expression(nested),
@@ -92,7 +93,7 @@ def manifest_data(*, include_shadowing_fields=False, include_four_state=False,
             }})
         from tests.integration.field_projection_types import deep_record
         record = deep_record()
-        base['fields'].append({'name': 'record', 'type': {
+        base['fields'].append({'name': 'record', 'ref_layout': declared_ref_layout(record, where='record'), 'type': {
             'unified_type_name': svtypes.unified_type_name(record),
             'python': {'module': 'tests.integration.field_projection_types',
                        'symbol': 'deep_record', 'args': [], 'kwargs': {}},

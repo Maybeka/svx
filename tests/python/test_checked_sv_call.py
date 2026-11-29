@@ -5,12 +5,111 @@ import svtypes
 
 from svx import _native, inheritance, runtime
 from svx.declarations import Inout, Output, _svtypes_binding
-from svx.errors import SVXCancellationError
+from svx.errors import SVXCancellationError, SVXInheritanceError
 
 
 class Packet(svtypes.SvStruct):
     count = svtypes.Int()
     words = svtypes.Array[svtypes.Int, 2]()
+
+
+class HandlePacket(svtypes.SvStruct):
+    tag = svtypes.Int()
+    child = svtypes.RemoteRef['sv://checked_handles/Item']()
+
+
+@pytest.mark.parametrize('as_snapshot', [False, True])
+def test_handle_struct_input_and_copyout_are_values(monkeypatch, as_snapshot):
+    target = 'sv://checked_handles/Item'
+    monkeypatch.setattr(inheritance, '_external_handle_targets', {target})
+    reference = svtypes.RemoteRefValue(target, 71)
+    packet = HandlePacket()
+    packet.tag.value = 5
+    packet.child.value = reference
+    decode, encode, install, invoke = setup_call(monkeypatch,
+        [('item', 'input', HandlePacket), ('copied', 'output', HandlePacket)], ['item'], ['copied'])
+    def remote(*args):
+        value = decode(args[-1])['item']
+        assert value == {'tag': 5, 'child': reference}
+        return encode({'copied': value})
+    install(remote)
+    copied = Output()
+    invoke({'item': packet.value if as_snapshot else packet, 'copied': copied})
+    assert copied.value == packet.value
+    copied.value['tag'] = 8
+    assert packet.tag.value == 5
+
+
+@pytest.mark.parametrize('shape', ['scalar', 'queue', 'assoc', 'carrier'])
+@pytest.mark.parametrize('static', [False, True])
+def test_native_mirror_handles_are_normalized_before_checked_input(monkeypatch, shape, static):
+    from svx.declarations import SVMirror
+    target = 'sv://checked_handles/Item'
+    class Mirror(SVMirror):
+        __svx_foreign_class_id__ = target
+    item = Mirror()
+    item._svx_bind_remote_object(99)
+    monkeypatch.setattr(_native, 'inheritance_get', lambda number: item if number == 99 else None)
+    monkeypatch.setattr(inheritance, '_external_handle_targets', set())
+    reference = svtypes.RemoteRefValue(target, 99)
+    annotation, value, expected = {
+        'scalar': (svtypes.RemoteRef[target], item, reference),
+        'queue': (svtypes.Queue[svtypes.RemoteRef[target]], [item, None],
+                  [reference, svtypes.RemoteRefValue(target, 0)]),
+        'assoc': (svtypes.AssocArray[svtypes.String, svtypes.RemoteRef[target]], {'x': item}, {'x': reference}),
+        'carrier': (svtypes.RemoteRef[target], svtypes.RemoteRef[target](reference), reference),
+    }[shape]
+    decode, encode, install, invoke = setup_call(monkeypatch,
+        [('item', 'input', annotation)], ['item'], [], static=static)
+    calls = []
+    def remote(*args):
+        calls.append(True)
+        assert decode(args[-1]) == {'item': expected}
+        return encode({})
+    install(remote)
+    invoke({'item': value})
+    assert calls == [True]
+
+
+@pytest.mark.parametrize('live', [False, True])
+def test_mirror_input_rejects_unbound_or_retired_receiver_before_exchange(monkeypatch, live):
+    from svx.declarations import SVMirror
+    target = 'sv://checked_handles/Item'
+    class Mirror(SVMirror):
+        __svx_foreign_class_id__ = target
+    item = Mirror()
+    if live:
+        item._svx_bind_remote_object(99)
+    monkeypatch.setattr(_native, 'inheritance_get', lambda number: None)
+    monkeypatch.setattr(inheritance, '_external_handle_targets', set())
+    _, _, install, invoke = setup_call(monkeypatch,
+        [('item', 'input', svtypes.RemoteRef[target])], ['item'], [])
+    def unexpected(*args):
+        pytest.fail('invalid receiver reached native exchange')
+    install(unexpected)
+    with pytest.raises(SVXInheritanceError, match='unbound|live|registered|retired|bound|unknown'):
+        invoke({'item': item})
+
+
+def test_legacy_inout_mirror_handle_and_output_share_checked_path(monkeypatch):
+    from svx.declarations import SVMirror
+    target = 'sv://checked_handles/Item'
+    class Mirror(SVMirror):
+        __svx_foreign_class_id__ = target
+    item = Mirror()
+    item._svx_bind_remote_object(99)
+    monkeypatch.setattr(_native, 'inheritance_get', lambda number: item if number == 99 else None)
+    monkeypatch.setattr(inheritance, '_external_handle_targets', set())
+    annotation = svtypes.RemoteRef[target]
+    decode, encode, install, invoke = setup_call(monkeypatch,
+        [('item', 'inout', annotation), ('result', 'output', annotation)], ['item'], ['item', 'result'])
+    def remote(*args):
+        assert decode(args[-1])['item'].object_number == 99
+        return encode({'item': item, 'result': item})
+    install(remote)
+    current, result = Inout(item), Output()
+    invoke({'item': current, 'result': result})
+    assert current.value == result.value == svtypes.RemoteRefValue(target, 99)
 
 
 def setup_call(monkeypatch, parameters, request_names, response_names, *, static=False):
@@ -30,6 +129,8 @@ def setup_call(monkeypatch, parameters, request_names, response_names, *, static
         return {name: inheritance._record_field(record, name) for name in request_names}
 
     def encode(values):
+        if not contract.response_fields:
+            return b''
         schema = inheritance._contract_schema(contract, method, 'response')
         return inheritance._pack_call_record(
             schema, inheritance._record_value(schema, contract.response_fields, values))

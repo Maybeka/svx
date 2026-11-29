@@ -576,10 +576,13 @@ def test_sv_generation_implements_completion_time_copy_out():
     assert '__svx_support_' not in outbound
     assert "request_value.source = source;" in outbound
     assert "request_value.changed = changed;" in outbound
-    assert "request_value.observed" not in outbound
+    assert "request_value.observed = observed;" in outbound
     assert outbound.count("request_value.pack(bytes);") == 1
     assert "changed = response_value.changed;" in outbound
-    assert "observed = response_value.observed;" in outbound
+    assert (outbound.index("request_value.observed = observed;")
+            < outbound.index("request_value.pack(bytes);")
+            < outbound.index("response_value.unpack(")
+            < outbound.index("observed = response_value.observed;"))
 
     python_text = emit_python_mirrors(manifest)[
         next(

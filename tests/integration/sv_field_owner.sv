@@ -9,7 +9,7 @@ package field_owner_pkg;
     protected int_dynamic_t nested_dynamic[];
     protected int_queue_t keyed_values[string];
 `ifdef SVX_DEEP_FIELD_AUDIT
-    protected DeepFieldRecord record;
+    protected DeepFieldRecord_t record;
     protected int fixed_matrix[2][2] = '{'{11, 12}, '{13, 14}};
 `endif
     protected int count = 11;
@@ -24,7 +24,6 @@ package field_owner_pkg;
     protected logic [3:0] flags = 4'bxz10;
     function new();
 `ifdef SVX_DEEP_FIELD_AUDIT
-      record = new();
       record.rows["left"] = '{41, 42};
       record.rows["right"] = '{43, 44};
 `endif

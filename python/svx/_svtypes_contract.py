@@ -16,6 +16,7 @@ SVTYPES_TYPE_SPEC_APIS = (
 SVTYPES_REF_APIS = (
     'Ref', 'Input', 'Output', 'Inout', 'BorrowPurpose',
     'current_borrow_purpose', 'run_checked', 'checked_library_sources',
+    'run_with_variable_calls', 'run_with_variable_formals',
     'observe_module_sources', 'slot_identity', 'relocated_slot',
     'external_storage_location', 'read_value', 'write_value',
 )

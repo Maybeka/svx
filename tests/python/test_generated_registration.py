@@ -1,10 +1,28 @@
 """Executable declaration loading is independent of artifact auditing."""
 from types import SimpleNamespace
+import sys
 
 import pytest
 
 from svx import runtime
 from svx.errors import SVXError
+
+
+def test_explicit_bootstrap_root_wins_first_import(tmp_path, monkeypatch):
+    from importlib import import_module
+
+    name = 'fixture_svx_bootstrap_root'
+    selected, shadow = tmp_path / 'selected', tmp_path / 'shadow'
+    for root in (selected, shadow):
+        root.mkdir()
+        (root / (name + '.py')).write_text(f'origin = {root.name!r}\n', encoding='utf-8')
+    monkeypatch.setattr(sys, 'path', [str(shadow), str(selected), *sys.path])
+    try:
+        runtime._load_generated_modules([name], import_root=selected)
+        assert import_module(name).origin == 'selected'
+        assert sys.path.count(str(selected)) == 1
+    finally:
+        sys.modules.pop(name, None)
 
 
 def test_all_generated_modules_load_before_finalization(monkeypatch):

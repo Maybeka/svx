@@ -12,9 +12,9 @@ from svx.declarations import _svtypes_binding
 INT = _svtypes_binding(svtypes.Int, where='direction callback test')
 
 
-def install(monkeypatch, target, parameters, request_fields, response_fields):
+def install(monkeypatch, target, parameters, request_fields, response_fields, **options):
     method = 'sv://checked_directions/Driver#exchange'
-    contract = inheritance._CallContract(parameters, request_fields, response_fields)
+    contract = inheritance._CallContract(parameters, request_fields, response_fields, **options)
     monkeypatch.setattr(inheritance, '_method_contracts', {method: contract})
     monkeypatch.setattr(_native, 'inheritance_get', lambda identity: target)
     monkeypatch.setattr(runtime, 'codec_session', lambda: None)
@@ -52,19 +52,20 @@ def test_typed_input_output_inout_callback_preserves_prototype_and_value_directi
     assert decode(contract, method, response) == {'observed': 3, 'total': 13, 'result': 13}
 
 
-def test_typed_callback_rejects_input_carrier_alias_without_ref_parameter(monkeypatch):
+def test_typed_callback_alias_names_its_input_copy(monkeypatch):
     class Driver:
         def exchange(self, seed: svtypes.Int):
             saved = seed
+            saved.value += 2
             return saved.value
 
     method, contract = install(monkeypatch, Driver(), (('seed', 'input', INT),),
                                (('seed', INT),), (('result', INT),))
-    with pytest.raises(svtypes.CheckedAccessError, match='cannot be stored'):
-        inheritance.dispatch_python_call(1, method, encode(contract, method, {'seed': 3}))
+    payload = inheritance.dispatch_python_call(1, method, encode(contract, method, {'seed': 3}))
+    assert decode(contract, method, payload) == {'result': 5}
 
 
-def test_typed_output_requires_assignment_before_copyout(monkeypatch):
+def test_legacy_request_without_sv_output_defaults_requires_assignment(monkeypatch):
     class Driver:
         def exchange(self, observed: svtypes.Output[svtypes.Int]):
             pass
@@ -73,6 +74,30 @@ def test_typed_output_requires_assignment_before_copyout(monkeypatch):
                                (), (('observed', INT),))
     with pytest.raises(svtypes.CopyoutError, match='observed: copyout preparation failed'):
         inheritance.dispatch_python_call(1, method, b'')
+
+
+def _read_uninitialized_local(observed: svtypes.Output[svtypes.Int]):
+    return observed.value
+
+
+def test_sv_output_defaults_apply_to_boundary_formal_not_nested_python(monkeypatch):
+    class Driver:
+        def exchange(self, observed: svtypes.Output[svtypes.Int]):
+            try:
+                _read_uninitialized_local(observed)
+            except svtypes.CheckedAccessError:
+                observed.value += 1
+            else:
+                raise AssertionError('SV formal initialization leaked into a Python call')
+
+    method, contract = install(monkeypatch, Driver(), (('observed', 'output', INT),),
+                               (), (('observed', INT),), callback_output_defaults=True)
+    schema = inheritance._contract_schema(contract, method, contract.callback_kind)
+    request = inheritance._pack_call_record(schema, inheritance._record_value(
+        schema, contract.callback_fields, {'observed': 16}))
+    assert decode(contract, method, inheritance.dispatch_python_call(1, method, request)) == {'observed': 17}
+    with pytest.raises(svtypes.CheckedAccessError, match='observed'):
+        svtypes.run_checked(_read_uninitialized_local, svtypes.Int())
 
 
 def test_typed_callback_cannot_silently_change_an_inout_formal_to_input(monkeypatch):

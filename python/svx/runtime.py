@@ -401,10 +401,15 @@ def _load_artifact_manifest(
             import_root = import_root.parent
         import_roots.add(import_root)
     for import_root in sorted(import_roots, key=str):
-        root_text = str(import_root)
-        if root_text not in sys.path:
-            sys.path.insert(0, root_text)
+        _prioritize_generated_root(import_root)
     _load_generated_modules(module for module, _ in python_modules)
+
+
+def _prioritize_generated_root(path: Path) -> None:
+    # Embedded Python prepends its cwd. An explicitly selected output tree
+    # must win the first import even if PYTHONPATH already mentions it later.
+    root = str(path.resolve())
+    sys.path[:] = [root, *(entry for entry in sys.path if entry != root)]
 
 
 def _load_generated_modules(modules, *, import_root: Path | None = None) -> None:
@@ -420,9 +425,7 @@ def _load_generated_modules(modules, *, import_root: Path | None = None) -> None
     names = tuple(name for name in dict.fromkeys(names)
                   if name.split('.')[0] != 'svx_audits')
     if import_root is not None:
-        root = str(import_root.resolve())
-        if root not in sys.path:
-            sys.path.insert(0, root)
+        _prioritize_generated_root(import_root)
     loaded = [_native_load(module) for module in names]
     # Source-managed modules can expose roots before importing later companions.
     # Finish their deferred target views only after every declaration module loads.

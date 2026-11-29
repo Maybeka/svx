@@ -1,18 +1,15 @@
 """Pure SvTypes factories used by the field-projection manifest."""
 
-from svtypes import Array, AssocArray, Bit, Int, Object, ObjectRegistry, Queue, String, SvObject, svobj
+from svtypes import Array, AssocArray, Bit, Int, Queue, String, SvStruct
 
-_record_registry = ObjectRegistry()
-
-@svobj(registry=_record_registry)
-class DeepFieldRecord(SvObject):
-    rows = AssocArray[String, Queue[Int]]()
+class DeepFieldRecord(SvStruct):
+    rows = AssocArray[String, Queue[Int]](cov=True)
     grid = Array[Bit[1], (2, 2)](cov=True)
     lanes = Array[Queue[Bit[1]], 2](cov=True)
 
 
 def deep_record():
-    return Object[DeepFieldRecord](registry=_record_registry)
+    return DeepFieldRecord()
 
 
 def queue_of_int():
