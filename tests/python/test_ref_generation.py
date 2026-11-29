@@ -168,7 +168,7 @@ def test_selected_ref_acquisition_rejects_invalid_owning_frame(case):
 
 def test_task_wrapper_uses_one_generated_loop_not_two_protocol_implementations():
     text = '\n'.join(_emit_sv_outbound_method(method(timing='task')))
-    assert text.count('svx_ref_step_task(') == 1
+    assert text.count('._svx__next_task(') == 1
     assert 'task _svx__pump_update(' in text
     wrapper = text.split('virtual task update(', 1)[1]
     assert '_svx__pump_update(count, _svx__ref_state);' in wrapper
@@ -203,9 +203,9 @@ def test_task_generation_selects_task_step_and_preserves_parameter_names():
     declaration = replace(declaration, parameters=(replace(declaration.parameters[0], name='ok'),))
     text = '\n'.join(_emit_sv_outbound_method(declaration))
     assert 'task update(ref int ok)' in text
-    assert 'svx_ref_step_task(' in text
+    assert '._svx__next_task(' in text
     assert '_svx__ref_update_ok(ok,' in text
-    assert '_svx__ref_cancel_call();' in text
+    assert 'if (!_svx__state.ok || _svx__state.done) return;' in text
     assert 'bit ok;' not in text
 
 

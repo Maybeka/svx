@@ -786,6 +786,49 @@ import "DPI-C" context svx_ref_step_task = task _svx__ref_step_native(
   output string error
 );
 
+import "DPI-C" function void _svx__projected_target(input longint unsigned frame,
+  output longint unsigned object_id, output string class_id, output string method_id);
+import "DPI-C" function void _svx__delay_arguments(input longint unsigned frame,
+  output real duration, output int unit_code);
+import "DPI-C" function void _svx__task_failure(input longint unsigned frame, input string error);
+import "DPI-C" function void _svx__mailbox_arguments(input longint unsigned frame,
+  output string operation, output string name, output chandle message);
+import "DPI-C" function void _svx__mailbox_commit(input longint unsigned frame, input chandle message);
+import "DPI-C" function int _svx__group_arguments(input longint unsigned frame,
+  output int indices[SVX_MAX_FORK_NUM], output bit any_child);
+
+task automatic _svx__wait_members(input int indices[SVX_MAX_FORK_NUM], input int count, input bit any_child);
+  bit first_done;
+  if (!any_child) begin
+    for (int i = 0; i < count; i++) svx_proc_man::await(indices[i]);
+    return;
+  end
+  // Cancel the other waiters, never the children they observe.
+  fork
+    begin
+      for (int i = 0; i < count; i++) begin
+        automatic int index = indices[i];
+        fork
+          begin svx_proc_man::await(index); first_done = 1; end
+        join_none
+      end
+      wait (first_done);
+      disable fork;
+    end
+  join
+endtask
+
+task automatic _svx__mailbox_call(longint unsigned frame, string operation, string name, chandle message);
+  svx_channel channel = svx_channel_registry::get(name);
+  case (operation)
+    "put": channel.put(name, message);
+    "get": channel.get(message);
+    "peek": channel.peek(message);
+    default: $fatal(1, "SVX unknown mailbox operation: %s", operation);
+  endcase
+  _svx__mailbox_commit(frame, message);
+endtask
+
 task automatic svx_ref_step_task(
   input longint unsigned identity, input chandle reply,
   output bit done, output string slot, output bit ok, output chandle response,
@@ -801,6 +844,73 @@ task automatic svx_ref_step_task(
     end
     _svx__ref_step_native(identity, reply, done, slot, ok, response, error);
     reply = null;
+    if (ok && !done && slot == "_svx__projected_task") begin
+      longint unsigned object_id;
+      string class_id, method_id;
+      // The frame owns the request even if this SV process is disabled. No
+      // native/Python activation is left on the simulator's timed task stack.
+      chandle task_request = response;
+      response = null;
+      _svx__projected_target(identity, object_id, class_id, method_id);
+      if (class_id == "") svx_invoke_object(object_id, method_id, task_request, ok, reply, error);
+      else svx_invoke_static(class_id, method_id, task_request, ok, reply, error);
+      if (!ok) _svx__task_failure(identity, error);
+      continue;
+    end
+    if (ok && !done && slot == "_svx__delay") begin
+      real duration;
+      int unit_code, index;
+      bit cancelled;
+      void'(svx_inheritance_context_id(index));
+      _svx__delay_arguments(identity, duration, unit_code);
+      delay_svx(duration, unit_code, index, cancelled);
+      if (cancelled) _svx__task_failure(identity, "SVX1|cancelled|0|delay|SVX execution cancelled");
+      continue;
+    end
+    if (ok && !done && slot == "_svx__group_wait") begin
+      int indices[SVX_MAX_FORK_NUM];
+      int count, caller;
+      bit any_child, returned;
+      count = _svx__group_arguments(identity, indices, any_child);
+      void'(svx_inheritance_context_id(caller));
+      if (count < 0) _svx__task_failure(identity, "SVX process group belongs to a stopped session");
+      else if (caller < 0) _svx__wait_members(indices, count, any_child);
+      else begin
+        fork
+          begin
+            fork
+              begin _svx__wait_members(indices, count, any_child); returned = 1; end
+              svx_proc_man::wait_for_cancel(caller);
+            join_any
+            disable fork;
+          end
+        join
+        if (!returned) _svx__task_failure(identity, "SVX1|cancelled|0|group_wait|SVX execution cancelled");
+      end
+      continue;
+    end
+    if (ok && !done && slot == "_svx__mailbox") begin
+      string operation, name;
+      chandle message;
+      int index;
+      bit committed;
+      void'(svx_inheritance_context_id(index));
+      _svx__mailbox_arguments(identity, operation, name, message);
+      if (index < 0) _svx__mailbox_call(identity, operation, name, message);
+      else begin
+        fork
+          begin
+            fork
+              begin _svx__mailbox_call(identity, operation, name, message); committed = 1; end
+              svx_proc_man::wait_for_cancel(index);
+            join_any
+            disable fork;
+          end
+        join
+        if (!committed) _svx__task_failure(identity, "SVX1|cancelled|0|mailbox|SVX execution cancelled");
+      end
+      continue;
+    end
     if (!ok || done || slot != "_svx__native") return;
     if (response != null) svx_payload_destroy(response);
     response = null;
@@ -894,45 +1004,25 @@ class _svx__ref_task_pump;
   endtask
 
   local static task _svx__loop(input _svx__ref_task_state state);
-    byte unsigned bytes[$];
     svx_field_operation operation;
-    longint unsigned identity;
-    _svx__ref_service_endpoint endpoint;
-    string lease_error;
+    bit handled;
     forever begin
-      svx_ref_step_task(state.frame, state.reply, state.done, state.slot,
-                        state.ok, state.response, state.error);
-      state.reply = null;
-      if (!state.ok && state.error == "SVX_REF_CANCELLED") _svx__ref_cancel_call();
+      state._svx__next_task(operation);
       if (!state.ok || state.done) return;
-      svx_payload_to_byte_queue(state.response, bytes);
-      svx_payload_destroy(state.response);
-      state.response = null;
-      if (!svx_field_operation_unpack(bytes, operation, state.error)) begin
-        state.ok = 0;
-        return;
-      end
-      if (state.leases._svx__resolve(state.slot, identity, endpoint, lease_error)) begin
-        if (operation.code == 8) begin
-          state.leases._svx__release(identity, state.ok, state.error);
-          bytes.delete();
-          state.reply = svx_payload_from_byte_queue(bytes, "svx-ref-control", "", "");
+      state._svx__service_lease(operation, handled);
+      if (!handled) begin
+        if (state.slot.len() >= 12 && state.slot.substr(0, 11) == "_svx__field:") begin
+          if (operation.code != 7) begin
+            state.ok = 0;
+            state.error = "native field capture requires a borrow operation";
+          end else begin
+            _svx__capture_field(state, operation);
+          end
+          return;
         end else begin
-          if (operation.code == 9)
-            _svx__ref_invoke_lease(endpoint, operation, state.ok, state.reply, state.error);
-          else endpoint._svx__call(operation, state.ok, state.reply, state.error);
-        end
-      end else if (state.slot.len() >= 12 && state.slot.substr(0, 11) == "_svx__field:") begin
-        if (operation.code != 7) begin
           state.ok = 0;
-          state.error = "native field capture requires a borrow operation";
-        end else begin
-          _svx__capture_field(state, operation);
+          state.error = {"unknown or released Ref field/lease: ", state.slot};
         end
-        return;
-      end else begin
-        state.ok = 0;
-        state.error = {"unknown or released Ref field/lease: ", state.slot};
       end
       if (!state.ok) return;
     end
@@ -1232,6 +1322,38 @@ task automatic _svx__ref_invoke_lease(
   _svx__ref_decode_call(operation, invocation, ok, error);
   if (!ok) return;
   endpoint._svx__call(operation, ok, response, error, invocation);
+endtask
+
+task _svx__ref_task_state::_svx__next_task(output svx_field_operation operation);
+  byte unsigned bytes[$];
+  chandle outgoing = reply;
+  // The activation takes ownership before it can suspend or be disabled.
+  reply = null;
+  svx_ref_step_task(frame, outgoing, done, slot, ok, response, error);
+  if (!ok && error == "SVX_REF_CANCELLED" && park_cancelled_invocation) _svx__ref_cancel_call();
+  if (!ok || done) return;
+  svx_payload_to_byte_queue(response, bytes);
+  svx_payload_destroy(response);
+  response = null;
+  if (!svx_field_operation_unpack(bytes, operation, error)) ok = 0;
+endtask
+
+task _svx__ref_task_state::_svx__service_lease(
+    input svx_field_operation operation, output bit handled);
+  byte unsigned bytes[$];
+  longint unsigned identity;
+  _svx__ref_service_endpoint endpoint;
+  string lease_error;
+  handled = leases._svx__resolve(slot, identity, endpoint, lease_error);
+  if (!handled) return;
+  if (operation.code == 8) begin
+    leases._svx__release(identity, ok, error);
+    reply = svx_payload_from_byte_queue(bytes, "svx-ref-control", "", "");
+  end else if (operation.code == 9) begin
+    _svx__ref_invoke_lease(endpoint, operation, ok, reply, error);
+  end else begin
+    endpoint._svx__call(operation, ok, reply, error);
+  end
 endtask
 
 `endif

@@ -4153,15 +4153,8 @@ def _emit_sv_ref_task_pump(method: Method, borrow_handlers=None, *, root_call=Fa
              f'      longint unsigned {identity};',
              f'      _svx__ref_service_endpoint {endpoint};', f'      string {lease_error};',
              '      forever begin',
-             f'        svx_ref_step_task({state}.frame, {state}.reply, {state}.done, {state}.slot,',
-             f'                          {state}.ok, {state}.response, {state}.error);',
-             f'        {state}.reply = null;',
-             f'        if (!{state}.ok && {state}.error == "SVX_REF_CANCELLED") _svx__ref_cancel_call();',
+             f'        {state}._svx__next_task({operation});',
              f'        if (!{state}.ok || {state}.done) return;',
-             f'        svx_payload_to_byte_queue({state}.response, {data});',
-             f'        svx_payload_destroy({state}.response); {state}.response = null;',
-             f'        if (!svx_field_operation_unpack({data}, {operation}, {state}.error)) begin',
-             f'          {state}.ok = 0; return;', '        end',
              *([f'        if (' + ' || '.join(f'{state}.slot == {json.dumps(slot)}' for slot, _ in root_routes(method)) + ') begin',
                 f'          case ({state}.slot)',
                 *(f'            {json.dumps(slot)}: {helper}(' + ', '.join(p.name for p in refs) +
@@ -8038,7 +8031,7 @@ def call_sv(object_id: int, method_id: str, request: bytes = b"") -> bytes:
     contract = _method_contracts.get(method_id)
     if contract is None or contract.timing != "function":
         from .callback_context import require_blocking_operations_allowed
-        require_blocking_operations_allowed(f"SV task {method_id}")
+        require_blocking_operations_allowed(f"SV task {method_id}", simulation_wait=contract is not None)
     try:
         if contract is not None and contract.timing == "function":
             return _native.inheritance_call_sv(object_id, method_id, request, function=True)
@@ -8075,7 +8068,7 @@ def call_sv_static(class_id: str, method_id: str, request: bytes = b"") -> bytes
     contract = _method_contracts.get(method_id)
     if contract is None or contract.timing != "function":
         from .callback_context import require_blocking_operations_allowed
-        require_blocking_operations_allowed(f"SV static task {method_id}")
+        require_blocking_operations_allowed(f"SV static task {method_id}", simulation_wait=contract is not None)
     try:
         if contract is not None and contract.timing == "function":
             return _native.inheritance_call_sv_static(class_id, method_id, request, function=True)
@@ -9133,6 +9126,10 @@ def _exchange_sv_call(contract, method_id, values, output_requests, exchange, pr
     from ._ref_outbound import arguments, root_route, lease_route
     from .ref_policy import require_argument_refs
     require_argument_refs(contract, method_id, values)
+    if contract.timing == 'task':
+        # Forwarded Ref calls can reach the SV owner without going through call_sv().
+        from .callback_context import require_blocking_operations_allowed
+        require_blocking_operations_allowed(f'SV task {method_id}', simulation_wait=True)
     route = root_route(contract, method_id, values, receiver_id)
     if route is not None:
         bind = getattr(route, 'bind', None)
@@ -9313,7 +9310,7 @@ def dispatch_python_call(
     if function_context:
         from .callback_context import blocking_operations_disallowed
 
-        with blocking_operations_disallowed(f"executing SV function callback {method_id}"):
+        with blocking_operations_disallowed(f"executing SV function callback {method_id}", allow_detach=True):
             return _dispatch_python_call(object_id, method_id, payload)
     return _dispatch_python_call(object_id, method_id, payload)
 
@@ -9374,7 +9371,7 @@ def _dispatch_python_call(object_id: int, method_id: str, payload: bytes, *, ref
                           checked_body=False) -> bytes:
     if method_id.startswith(_NATURAL_CONSTRUCTOR_PREFIX):
         from .callback_context import blocking_operations_disallowed
-        with blocking_operations_disallowed("executing synchronous cross-language construction"):
+        with blocking_operations_disallowed("executing synchronous cross-language construction", allow_detach=True):
             return _dispatch_natural_constructor(object_id, method_id, payload)
     callback_boundary = None
     if method_id.startswith(_PYTHON_CALLBACK_METHOD_PREFIX):
@@ -9558,7 +9555,7 @@ def create_python_instance(class_id: str, object_id: int, payload: bytes) -> Non
     if class_id.startswith('svx-callback-create:'):
         from .callbacks import _resolve_constructor_selector
         class_id = _resolve_constructor_selector(class_id)
-    with blocking_operations_disallowed(f"executing SV constructor {class_id}"):
+    with blocking_operations_disallowed(f"executing SV constructor {class_id}", allow_detach=True):
         if class_id.startswith(_PYTHON_RECEIVER_EXPECT_PREFIX):
             if payload:
                 raise SVXInheritanceError("receiver expectation does not accept constructor arguments")

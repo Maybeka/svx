@@ -61,7 +61,7 @@ class PythonDriver(Driver):
         super().__init__()
         self.count.value = seed
         if seed < 0:
-            forbidden = self.count
+            self.saved_count = self.count
 
     def update(self, count: svx.Ref[svtypes.Int]) -> svx.Function:
         count.value += 1
@@ -115,11 +115,10 @@ class PythonDriver(Driver):
         assert edit_borrowed_queue(rows[0]) == 9
 
     def const_borrow_queue(self, rows: svx.Ref[svtypes.Array[svtypes.Queue[svtypes.Int], 1]]) -> svx.Function[svtypes.Int]:
-        try:
+        if svx.plusargs.CONST_WRITE == 'queue':
             edit_borrowed_queue(rows[0])
-        except svtypes.ExternalStorageError:
-            return len(rows.value[0])
-        raise AssertionError('const borrowed queue accepted a structural edit')
+            raise AssertionError('returned after a const queue edit')
+        return len(rows.value[0])
 
     def timed(self, count: svx.Ref[svtypes.Int]) -> svx.Task:
         count.value = 9
@@ -170,12 +169,9 @@ class PythonDriver(Driver):
         assert target.value.object_number == 0
 
     def observe_handle(self, target: svx.Ref[DriverRef]) -> svx.Function[svtypes.Int]:
-        try:
+        if svx.plusargs.CONST_WRITE == 'handle':
             target.value = None
-        except svtypes.ExternalStorageError:
-            pass
-        else:
-            raise AssertionError('const handle Ref accepted a slot replacement')
+            raise AssertionError('returned after a const handle slot replacement')
         self.modify_handle(target.value)
         return self.handle_count(target.value)
 
@@ -247,12 +243,9 @@ class PythonDriver(Driver):
         return len(targets.value)
 
     def observe_vif(self, target: svx.Ref[VifRef]) -> svx.Function[svtypes.Int]:
-        try:
+        if svx.plusargs.CONST_WRITE == 'vif':
             target.value = None
-        except svtypes.ExternalStorageError:
-            pass
-        else:
-            raise AssertionError('const VIF Ref accepted a slot replacement')
+            raise AssertionError('returned after a const VIF slot replacement')
         view = Full(target.value)
         view.set_ready(1)
         return view.get_ready()
@@ -261,12 +254,16 @@ class PythonDriver(Driver):
         actual.value = 10
         constructed = PythonDriver(17)
         assert constructed.count.value == 17
+        other = PythonDriver(-1)
+        other.saved_count.value = -2
+        assert other.count.value == -2
+        svx.close_instance(other)
         try:
-            PythonDriver(-1)
-        except svtypes.CheckedAccessError:
+            _ = other.saved_count.value
+        except svtypes.ExternalStorageError:
             pass
         else:
-            raise AssertionError('framework boundary disabled user initializer checks')
+            raise AssertionError('saved field regained access after owner close')
         assert constructed.count.value == 17
         svx.display('REF_EXPORT_CONSTRUCTION_PASS')
         token = _user_context.set('ref-parent')
@@ -368,17 +365,25 @@ def check_field_pop_reply():
 
 @svx.export(name='ref_export.check_kill')
 def check_kill():
-    from svx import _ref_dispatch
+    from svx._ref_continuation import current_ref_frame
+    active_survivors = []
+
+    def run_survivor():
+        active_survivors.append(current_ref_frame())
+        _driver.host_survivor()
+
     group = svx.fork_join_none([_driver.host_cancelled])
-    survivor = svx.fork_join_none([_driver.host_survivor])
+    survivor = svx.fork_join_none([run_survivor])
     svx.delay(1)
     group.kill()
     group.await_()
     assert _driver.cancellation_count == 2
     assert _driver.count.value == 9
-    assert_no_other_ref_frames()
+    assert len(active_survivors) == 1 and active_survivors[0] is not None
+    assert_no_other_ref_frames(*active_survivors)
     assert _driver.normal_count.value == 0
     survivor.await_()
+    assert_no_other_ref_frames()
     assert _driver.normal_count.value == 1
     _driver.launch_background()
     svx.delay(4)

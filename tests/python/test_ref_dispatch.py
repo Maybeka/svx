@@ -7,28 +7,51 @@ from svx import _ref_dispatch
 from svx._ref_continuation import RefCalls
 
 
-def test_no_ref_function_callback_still_executes_checked_body(monkeypatch):
+def test_fork_branch_task_handoff_keeps_python_context_and_service_errors(monkeypatch):
+    from contextvars import ContextVar
+    from svx._ref_continuation import current_ref_frame
+
+    monkeypatch.setattr(runtime, 'codec_session', lambda: None)
+    tag = ContextVar('tag', default=None)
+    observed = []
+
+    def child():
+        tag.set('branch')
+        frame = current_ref_frame()
+        observed.append(frame.invoke_sv_task(71, 'native', b'first'))
+        with pytest.raises(RuntimeError, match='unknown_static_class'):
+            frame.invoke_sv_task('missing', 'static', b'second')
+        observed.append(tag.get())
+
+    identity = _ref_dispatch.start_child(child)
+    try:
+        done, slot, request, (receiver, method, context) = _ref_dispatch.advance(identity)
+        assert (done, slot, request, receiver, method) == (False, '_svx__projected_task', b'first', 71, 'native')
+        assert context.run(tag.get) == 'branch' and context.run(current_ref_frame) is None
+        _, _, request, (receiver, method, _) = _ref_dispatch.advance(identity, b'result')
+        assert (request, receiver, method) == (b'second', 'missing', 'static')
+        assert _ref_dispatch.advance(identity, None, 'SVX1|unknown_static_class|0|static|missing') == (True, '', b'')
+        assert observed == [b'result', 'branch'] and tag.get() is None
+    finally:
+        _ref_dispatch.close(identity)
+
+
+def test_no_ref_function_callback_keeps_user_locals_in_python(monkeypatch):
     method = 'sv://checked_body/Driver#noop'
     events = []
 
     class Driver:
         def noop(self):
-            events.append('body')
+            value = svtypes.Int(13)
+            events.append(value)
 
     actual = Driver()
-    original = svtypes.run_checked
-
-    def checked(target, *args):
-        events.append('checked')
-        return original(target, *args)
-
     monkeypatch.setattr(inheritance, '_method_contracts', {
         method: inheritance._CallContract((), (), (), timing='function')})
     monkeypatch.setattr(_native, 'inheritance_get', lambda identity: actual)
     monkeypatch.setattr(runtime, 'codec_session', lambda: None)
-    monkeypatch.setattr(svtypes, 'run_checked', checked)
     assert inheritance.dispatch_python_call(7, method, b'') == b''
-    assert events == ['checked', 'body']
+    assert len(events) == 1 and events[0].value == 13
 
 
 def test_callback_frame_uses_boundary_fields_but_keeps_original_signature(monkeypatch):
@@ -94,7 +117,7 @@ def test_export_frame_runs_checked_body_and_discards_ordinary_return(monkeypatch
     assert observed == [7] and not _ref_dispatch._calls._frames
 
 
-def test_export_frame_rejects_carrier_escape_and_closes_frame(monkeypatch):
+def test_export_frame_can_store_local_variable_and_closes_frame(monkeypatch):
     from svx import _registry
 
     saved = []
@@ -107,9 +130,9 @@ def test_export_frame_rejects_carrier_escape_and_closes_frame(monkeypatch):
     monkeypatch.setattr(_ref_dispatch, '_calls', RefCalls())
     monkeypatch.setattr(runtime, 'codec_session', lambda: None)
     identity = _ref_dispatch.start(0, '_svx__export:business', b'')
-    with pytest.raises(svtypes.CheckedAccessError):
-        _ref_dispatch.advance(identity)
-    assert not saved and not _ref_dispatch._calls._frames
+    assert _ref_dispatch.advance(identity) == (True, '', b'')
+    saved[0].value = 8
+    assert saved[0].value == 8 and not _ref_dispatch._calls._frames
 
 
 @pytest.mark.parametrize('object_id,payload,function_context', [
@@ -120,14 +143,16 @@ def test_export_frame_rejects_non_task_or_nonempty_request(object_id, payload, f
         _ref_dispatch.start(object_id, '_svx__export:business', payload, function_context)
 
 
-def test_task_frame_keeps_legacy_direction_prototype_and_raw_input(monkeypatch):
+@pytest.mark.parametrize('function', [False, True], ids=['task', 'function-with-field-borrows'])
+def test_slotless_frame_keeps_legacy_direction_prototype_and_raw_input(monkeypatch, function):
     from svx.declarations import _svtypes_binding
 
     method = 'sv://ordinary_frame/Driver#exchange'
     spec = _svtypes_binding(svtypes.Int, where='test')
     contract = inheritance._CallContract(
         (('step', 'input', spec), ('before', 'output', spec), ('total', 'inout', spec)),
-        (('step', spec), ('total', spec)), (('before', spec), ('total', spec)))
+        (('step', spec), ('total', spec)), (('before', spec), ('total', spec)),
+        timing='function' if function else 'task', ref_function_borrows=function)
     monkeypatch.setattr(inheritance, '_method_contracts', {method: contract})
     monkeypatch.setattr(_ref_dispatch, '_calls', RefCalls())
     monkeypatch.setattr(runtime, 'codec_session', lambda: None)
@@ -142,7 +167,7 @@ def test_task_frame_keeps_legacy_direction_prototype_and_raw_input(monkeypatch):
     schema = inheritance._contract_schema(contract, method, 'request')
     request = inheritance._pack_call_record(schema, inheritance._record_value(
         schema, contract.request_fields, {'step': 3, 'total': 4}))
-    identity = _ref_dispatch.start(1, method, request)
+    identity = _ref_dispatch.start(1, method, request, function_context=function)
     done, slot, payload = _ref_dispatch.advance(identity)
     assert done and slot == '' and not _ref_dispatch._calls._frames
     schema = inheritance._contract_schema(contract, method, 'response')
@@ -151,7 +176,7 @@ def test_task_frame_keeps_legacy_direction_prototype_and_raw_input(monkeypatch):
     assert inheritance._record_field(result, 'total') == 7
 
 
-def test_ordinary_task_frame_checks_carrier_escape_in_unannotated_body(monkeypatch):
+def test_ordinary_task_frame_keeps_detached_element_alias(monkeypatch):
     method = 'sv://ordinary_frame/Driver#save'
     monkeypatch.setattr(inheritance, '_method_contracts', {
         method: inheritance._CallContract((), (), ())})
@@ -167,9 +192,9 @@ def test_ordinary_task_frame_checks_carrier_escape_in_unannotated_body(monkeypat
     driver = Driver()
     monkeypatch.setattr(_native, 'inheritance_get', lambda identity: driver)
     identity = _ref_dispatch.start(1, method, b'')
-    with pytest.raises(svtypes.CheckedAccessError):
-        _ref_dispatch.advance(identity)
-    assert not hasattr(driver, 'saved') and not _ref_dispatch._calls._frames
+    assert _ref_dispatch.advance(identity) == (True, '', b'')
+    driver.saved.value = 21
+    assert driver.words[0].value == 21 and not _ref_dispatch._calls._frames
 
 
 def test_explicit_ref_declaration_is_also_a_checked_python_parameter_contract(monkeypatch):
@@ -294,25 +319,28 @@ def test_explicit_ref_metadata_does_not_hide_a_different_native_declaration(monk
     assert actual.value == 5
 
 
-def test_explicit_ref_metadata_still_rejects_saving_a_carrier(monkeypatch):
+def test_explicit_ref_metadata_allows_names_but_does_not_extend_ref_scope(monkeypatch):
     from svx.declarations import inheritance_method, inheritance_parameter, _svtypes_binding
 
     class Driver:
         @inheritance_method(parameters=[inheritance_parameter('count', svtypes.Int, direction='ref')])
         def update(self, count):
-            saved = count
-            saved.value = 100
+            self.saved = count
+            self.saved.value = 100
 
     method = 'sv://explicit_ref/Driver#update'
     spec = _svtypes_binding(svtypes.Int, where='test')
     monkeypatch.setattr(inheritance, '_method_contracts', {
         method: inheritance._CallContract((('count', 'ref', spec),), (), ())})
     monkeypatch.setattr(runtime, 'codec_session', lambda: None)
-    monkeypatch.setattr(_native, 'inheritance_get', lambda identity: Driver())
+    driver = Driver()
+    monkeypatch.setattr(_native, 'inheritance_get', lambda identity: driver)
     actual = svtypes.Int(5)
-    with pytest.raises(svtypes.CheckedAccessError, match='cannot be stored'):
-        inheritance._dispatch_python_call(1, method, b'', ref_bindings={'count': actual})
-    assert actual.value == 5
+    assert inheritance._dispatch_python_call(1, method, b'', ref_bindings={'count': actual}) == b''
+    assert actual.value == 100
+    with pytest.raises(svtypes.CheckedAccessError, match='scope has closed'):
+        driver.saved.value = 101
+    assert actual.value == 100
 
 
 def test_missing_python_ref_declaration_is_not_inferred_from_sv_contract(monkeypatch):

@@ -12,10 +12,12 @@ class ExecutionContext {
 public:
   struct State;
 
-  explicit ExecutionContext(std::string source, int process_index = -1);
+  explicit ExecutionContext(std::string source, int process_index = -1,
+                            bool sv_function = false);
   ~ExecutionContext();
 
   static bool is_active();
+  static const char *active_sv_function();
   static PyThreadState *current_thread_state();
   static int current_process_index();
   static void restore(PyThreadState *thread_state);

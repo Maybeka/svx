@@ -16,17 +16,34 @@ class _RefNativeProxy:
         function = getattr(self._module, name)
         if not callable(function):
             return function
-        from ._ref_continuation import native_call
+        from ._ref_continuation import current_ref_frame, native_call
 
         def invoke(*args, **kwargs):
+            frame = current_ref_frame()
+            direct = frame is not None and frame.protect_native
+            if direct and name == 'delay':
+                return frame.delay(*args)
+            if direct and name in {'fork_join', 'fork_join_any'}:
+                return frame.fork_group(self._module.fork_join_none, *args, any_child=name == 'fork_join_any')
+            if direct and name == 'group_await':
+                return frame.wait_group(*args)
+            # A ready mailbox put has no suspension. This also lets a child's
+            # finally publish cleanup before cancellation retires its frame.
+            if name == 'channel_put_payload' and native_call(
+                    self._module.channel_try_put_payload, *args, **kwargs):
+                return None
+            if direct and name in {'channel_get_payload', 'channel_peek_payload', 'channel_put_payload'}:
+                return frame.mailbox(name.removeprefix('channel_').removesuffix('_payload'), *args)
             blocking = name in {
-                'delay', 'fork_join', 'fork_join_any', 'fork_join_none',
-                'group_await', 'group_kill', 'channel_put_payload',
+                'delay', 'fork_join', 'fork_join_any',
+                'group_await', 'channel_put_payload',
                 'channel_get_payload', 'channel_peek_payload',
                 'waveform_begin', 'waveform_command',
             }
             if name in {'inheritance_call_sv', 'inheritance_call_sv_static'}:
                 blocking = not (args[3] if len(args) > 3 else kwargs.get('function', False))
+                if direct and blocking:
+                    return frame.invoke_sv_task(*args[:3])
             return native_call(function, *args, _svx_blocking=blocking, **kwargs)
 
         return invoke
@@ -60,6 +77,29 @@ def delay(duration: float, unit_code: int) -> None:
     _native().delay(float(duration), int(unit_code))
 
 
+def check_simulation_wait(operation: str, reason: str) -> None:
+    try:
+        module = _native()
+    except ModuleNotFoundError as error:
+        if error.name == '_svx_native':  # Offline API checks do not own an SV frame.
+            return
+        raise
+    module.check_simulation_wait(operation, reason)
+
+
+def reject_const_ref_write(slot: str, writable_formal: str | None = None) -> None:
+    try:
+        module = _native()
+    except ModuleNotFoundError as error:
+        if error.name == '_svx_native':
+            return  # Without a simulator the binding still raises its normal error.
+        raise
+    if writable_formal is None:
+        module.reject_const_ref_write(slot)
+    else:
+        module.reject_const_ref_write(slot, writable_formal)
+
+
 def fork_join(callables):
     return _native().fork_join(tuple(callables))
 
@@ -81,7 +121,9 @@ def group_await(capsule) -> None:
 
 
 def group_kill(capsule) -> None:
-    _native().group_kill(capsule)
+    module = _native()
+    module.group_request_kill(capsule)
+    module.group_await(capsule)
 
 
 def set_exception_policy(policy: str) -> None:

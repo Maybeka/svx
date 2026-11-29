@@ -22,6 +22,7 @@ using CreateObjectFunction = ObjectId (*)(const char *, void *, unsigned char *,
                                          const char **);
 using Delay = int (*)(double, int, int, unsigned char *);
 using Fork = int (*)(void *, void **, int);
+using ForkNone = void (*)(void **);
 using ProcessAction = void (*)(int);
 using AwaitProcess = int (*)(int);
 using Fatal = void (*)(const char *, const char *);

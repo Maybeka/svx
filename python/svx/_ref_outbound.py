@@ -336,12 +336,12 @@ def lease_route(contract, method_id, values, receiver_id):
             storage, token = borrowed.frame, borrowed.token
         if storage is not frame or token not in frame._live_borrows:
             return None
-        selected, _, readonly = frame._live_borrow(token)
-        if readonly and direction == 'ref':
+        lease = frame._live_borrow(token)
+        if lease.readonly and direction == 'ref':
             raise svtypes.ExternalStorageError(f'{method_id}.{name}: captured Ref slot is read-only')
-        if identity is not None and identity != selected:
+        if identity is not None and identity != lease.identity:
             return None
-        identity = selected
+        identity = lease.identity
         held_names.add(name)
     if identity is None and not field_keys:
         if not root_keys:
@@ -349,7 +349,7 @@ def lease_route(contract, method_id, values, receiver_id):
     if identity is None and frame is not None and frame._live_borrows:
         # A preceding Input actual may own the current SV holding activation.
         # It need not also be a Ref actual of the native call.
-        identity = next(iter(frame._live_borrows.values()))[0]
+        identity = next(iter(frame._live_borrows.values())).lease.identity
     if root_keys and identity is None:
         return None
     return _LeaseCall(frame, identity, method_id, receiver_id, tuple(names), frozenset(held_names),

@@ -41,15 +41,27 @@ def require_element_ref(descriptor, path, *, where, allow_temporary=False):
 
 
 def require_argument_refs(contract, method_id, values):
-    if _dynamic_element_refs_enabled:
-        return
     for name, direction, _ in contract.parameters:
         if direction not in {'ref', 'const ref'}:
             continue
         location = svtypes.external_storage_location(values[name])
-        if location is not None and location.kind == 'field':
+        if location is None:
+            continue
+        if direction == 'ref' and location.readonly:
+            from ._ref_continuation import RefFrame
+            storage = location.storage
+            if isinstance(storage, RefFrame) and storage._method_id is not None:
+                from ._native import reject_const_ref_write
+                origin = storage._method_id
+                if location.kind == 'field':
+                    origin += '.' + location.key
+                reject_const_ref_write(origin, f'{method_id}.{name}')
+            raise svtypes.ExternalStorageError(f'{method_id}.{name}: external Ref slot is read-only')
+        if _dynamic_element_refs_enabled:
+            continue
+        if location.kind == 'field':
             require_element_ref(location.descriptor, location.path, where=f'{method_id}.{name}')
-        elif location is not None and location.kind == 'borrow':
+        elif location.kind == 'borrow':
             validate = getattr(location.storage, 'validate_ref_borrow', None)
             if validate is not None:
                 validate(location.token)

@@ -35,6 +35,7 @@ RuntimeState runtime_state();
 const char *runtime_state_name();
 bool runtime_ready();
 PyThreadState *runtime_idle_thread_state();
+PyObject *python_channel_payload(void *payload);
 std::string handle_python_exception(const char *source, bool apply_policy = true);
 void set_exception_policy(const char *policy);
 bool fatal_policy_enabled();

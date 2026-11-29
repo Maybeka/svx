@@ -16,6 +16,9 @@ module tb;
     join
     #1ns;
     svx_shutdown();
-    $fatal(1, "disabled callback swallowed an ordinary exception");
+    if (!$test$plusargs("REPORT_FINALLY"))
+      $fatal(1, "disabled callback swallowed an ordinary exception");
+    $display("DISABLED_FINALLY_REPORTED");
+    $finish;
   end
 endmodule

@@ -23,6 +23,7 @@ static_assert(std::is_same_v<svx::dpi::abi::CreateObjectFunction,
                             decltype(&::svx_create_object_function)>);
 static_assert(std::is_same_v<svx::dpi::abi::Delay, decltype(&::delay_svx)>);
 static_assert(std::is_same_v<svx::dpi::abi::Fork, decltype(&::fork_svx)>);
+static_assert(std::is_same_v<svx::dpi::abi::ForkNone, decltype(&::_svx__fork_none_svx)>);
 static_assert(std::is_same_v<svx::dpi::abi::ProcessAction, decltype(&::kill_proc_svx)>);
 static_assert(std::is_same_v<svx::dpi::abi::ProcessAction, decltype(&::request_cancel_proc_svx)>);
 static_assert(std::is_same_v<svx::dpi::abi::AwaitProcess, decltype(&::await_proc_svx)>);
@@ -298,6 +299,13 @@ void acknowledge_disabled_state() {
 void fork_svx(void *group, void *procs[SVX_MAX_FORK_NUM],
               e_svx_fork_join_type fork_type) {
   ScopedDpiScope scope;
+  if (fork_type == FORK_JOIN_NONE) {
+    const auto launch = optional_symbol<abi::ForkNone>("_svx__fork_none_svx");
+    if (launch == nullptr) throw std::runtime_error(
+        "fork_join_none requires the nonblocking SV gateway; recompile the matching svx_pkg");
+    launch(procs);
+    return;
+  }
   using func_t = abi::Fork;
   resolve_symbol<func_t>("fork_svx")(group, procs, static_cast<int>(fork_type));
 }

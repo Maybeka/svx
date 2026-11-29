@@ -1,4 +1,5 @@
 import gc
+from operator import attrgetter
 import weakref
 import svtypes
 import svx
@@ -17,6 +18,17 @@ _frames = []
 
 def increment(value: svtypes.Ref[svtypes.Int]):
     value.value += 1
+
+
+def keep_member(packet: svtypes.Ref[packet_t], saved):
+    saved['formal'] = packet
+    saved['member'] = packet.count
+    saved['dynamic'] = getattr(packet, 'count')
+    saved['opaque'] = attrgetter('count')(packet)
+    saved['field'] = svtypes.field(packet, 'count')
+    saved['snapshot'] = packet.count.value
+    assert svtypes.read_value(packet)['count'] == saved['snapshot']
+    svtypes.write_value(saved['field'], saved['snapshot'])
 
 
 class PythonDriver(Driver):
@@ -94,6 +106,23 @@ class PythonDriver(Driver):
         packed_value.valid.value = 1
         packet.count.value += 4
         packet.text.value += '-changed'
+        if svx.plusargs.FORMAL_SCOPE is not None:
+            saved = {}
+            if svx.plusargs.PARTIAL_SCOPE is None:
+                keep_member(packet, saved)
+            else:
+                from functools import partial
+                callback = partial(keep_member, packet)
+                callback(saved)
+            for name in ('formal', 'member', 'dynamic', 'opaque', 'field'):
+                try:
+                    _ = saved[name].value
+                except (svtypes.CheckedAccessError, svtypes.ExternalStorageClosedError):
+                    pass
+                else:
+                    raise AssertionError(f'{name} still reads through a retired inner formal')
+            assert packet.count.value == saved['snapshot']
+            svx.display('INNER_FORMAL_SCOPE_PASS')
         _calls.append('scalar')
 
     def arrays(self, fixeds: svtypes.Ref[svtypes.Array[svtypes.Int, 2]],
@@ -119,12 +148,9 @@ class PythonDriver(Driver):
         assert first.value.object_number > 0 and second.value.object_number == 0
         assert port.value.object_number > 0
         port.value = None
-        try:
+        if svx.plusargs.CONST_WRITE == 'item':
             readonly_item.value = None
-        except svtypes.ExternalStorageError:
-            pass
-        else:
-            raise AssertionError('const Ref accepted a write')
+            raise AssertionError('returned after a live const ref write')
         assert readonly_item.value.object_number > 0
         _calls.append('handles')
 

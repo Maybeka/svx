@@ -2,7 +2,8 @@
 
 from contextvars import Context, ContextVar, copy_context
 from dataclasses import dataclass
-from queue import Queue
+from functools import partial
+from queue import SimpleQueue
 import struct
 from threading import Thread, current_thread
 from typing import Any, Callable
@@ -33,7 +34,10 @@ class _NativeCall:
             finally:
                 _active_frame.reset(token)
 
-        return self.context.run(invoke)
+        try:
+            return self.context.run(invoke)
+        except BaseException as error:
+            return error
 
 
 def native_call(function, *args, _svx_blocking=False, **kwargs):
@@ -75,8 +79,49 @@ class RefResult:
     value: Any
 
 
+@dataclass(frozen=True)
+class _ProjectedTask:
+    receiver: int | str
+    method: str
+    request: bytes
+    context: Context
+
+
+@dataclass(frozen=True)
+class _SimulationDelay:
+    duration: float
+    unit: int
+
+
+@dataclass(frozen=True)
+class _MailboxCall:
+    operation: str
+    arguments: tuple
+
+
+@dataclass(frozen=True)
+class _GroupWait:
+    group: object
+    any_child: bool
+
+
 class _FrameStopped(BaseException):
     pass
+
+
+@dataclass(slots=True)
+class _LiveLease:
+    identity: int
+    descriptor: Any
+    readonly: bool
+    source: tuple
+    users: int = 0
+
+
+@dataclass(slots=True)
+class _LiveBorrow:
+    lease: _LiveLease
+    origin: tuple
 
 
 class RefFrame(FixedSlotBorrows):
@@ -90,7 +135,7 @@ class RefFrame(FixedSlotBorrows):
     value_arguments_by_path = True
 
     def __init__(self, callback: Callable, slots: dict[str, tuple[Any, bool]], *, session=None,
-                 live_borrows=False, owner_fields=False):
+                 live_borrows=False, owner_fields=False, method_id=None):
         self._closed = False
         self._started = False
         self.protect_native = False
@@ -102,22 +147,25 @@ class RefFrame(FixedSlotBorrows):
         self._bindings = {}
         self._borrows = {}
         self._live_borrows = {}
-        self._borrow_origins = {}
-        self._live_borrow_sources = {}
         # Only an SV dispatcher implementing lease controls may enable this.
         self._live_borrows_enabled = live_borrows
         self._owner_fields_enabled = owner_fields
         self._field_storages = set()
         self._slot_readonly = {name: readonly for name, (_, readonly) in slots.items()}
-        self._requests = Queue()
-        self._replies = Queue()
+        self._method_id = method_id
+        self._requests = SimpleQueue()
+        self._replies = SimpleQueue()
         context = copy_context()
         self._worker = Thread(target=context.run, args=(self._run,), name='svx-ref', daemon=True)
         self._callback = callback
         try:
             for name, (codec, readonly) in slots.items():
+                options = {}
+                if readonly and method_id is not None:
+                    from ._native import reject_const_ref_write
+                    options['on_readonly_write'] = partial(reject_const_ref_write, f'{method_id}.{name}')
                 self._bindings[name] = svtypes.bind_external_value(
-                    codec, self, name, readonly=readonly, session=session,
+                    codec, self, name, readonly=readonly, session=session, **options,
                 )
         except BaseException:
             self._close_bindings()
@@ -131,25 +179,20 @@ class RefFrame(FixedSlotBorrows):
         self._closed = True
         self._borrows.clear()
         self._live_borrows.clear()
-        self._borrow_origins.clear()
-        self._live_borrow_sources.clear()
         for storage in self._field_storages:
             storage._close_frame_borrows(self)
         self._field_storages.clear()
         for binding in self._bindings.values():
             binding.close()
 
-    def _execute(self):
-        token = _active_frame.set(self)
-        try:
-            return RefResult(self._callback(self._bindings))
-        finally:
-            _active_frame.reset(token)
-            self._close_bindings()
-
     def _run(self):
         try:
-            result = self._execute()
+            token = _active_frame.set(self)
+            try:
+                result = RefResult(self._callback(self._bindings))
+            finally:
+                _active_frame.reset(token)
+                self._close_bindings()
         except BaseException as error:
             result = error
         self._requests.put(result)
@@ -171,6 +214,29 @@ class RefFrame(FixedSlotBorrows):
         if isinstance(reply, BaseException):
             raise reply
         return reply
+
+    def invoke_sv_task(self, receiver, method, request):
+        context = copy_context()
+        context.run(_active_frame.set, None)
+        return self._exchange(_ProjectedTask(receiver, method, request, context))
+
+    def delay(self, duration, unit):
+        self._exchange(_SimulationDelay(duration, unit))
+
+    def mailbox(self, operation, *arguments):
+        return self._exchange(_MailboxCall(operation, arguments))
+
+    def wait_group(self, group, *, any_child=False):
+        self._exchange(_GroupWait(group, any_child))
+
+    def fork_group(self, launch, callables, *, any_child):
+        # A composite join must not start children before noticing that the
+        # wait itself is forbidden during unwinding.
+        if self._closing:
+            raise self._stop_signal()
+        group = native_call(launch, callables)
+        self.wait_group(group, any_child=any_child)
+        return group
 
     def _stop_signal(self):
         error = _FrameStopped()
@@ -209,8 +275,10 @@ class RefFrame(FixedSlotBorrows):
         return super().acquire_borrow(key, descriptor, path)
 
     def _use_stable_path(self, slot, path, readonly):
+        source = slot, path, readonly, True
         return bool(svtypes.current_borrow_purpose() == svtypes.BorrowPurpose.REF and self._live_borrows and
-                    (slot, path, readonly, True) not in self._live_borrow_sources.values())
+                    not any(borrow.lease.source == source
+                            for borrow in self._live_borrows.values()))
 
     def _acquire_live_borrow(self, slot, descriptor, path, readonly):
         from .ref_policy import require_element_ref
@@ -221,24 +289,19 @@ class RefFrame(FixedSlotBorrows):
         source = slot, path, readonly, stable_ref
         # Under the explicit stable-path promise, repeated actual expressions
         # share one native activation until their final Python borrow retires.
-        alias = None if not stable_ref else next((saved for token, saved in self._live_borrows.items()
-                                            if self._live_borrow_sources[token] == source), None)
-        if alias is not None:
-            token = object()
-            self._live_borrows[token] = alias
-            self._borrow_origins[token] = origin
-            self._live_borrow_sources[token] = source
-            return token
-        reply = self._exchange(RefOperation(slot, descriptor, path, '_svx__borrow'))
-        if not isinstance(reply, bytes) or len(reply) != 8:
-            raise SVXInheritanceError('SV Ref borrow must return an eight-byte control token')
-        identity, = struct.unpack('<Q', reply)
-        if identity == 0 or any(saved[0] == identity for saved in self._live_borrows.values()):
-            raise SVXInheritanceError('SV Ref borrow returned a zero or duplicate live control token')
+        lease = None if not stable_ref else next((borrow.lease for borrow in self._live_borrows.values()
+                                                 if borrow.lease.source == source), None)
+        if lease is None:
+            reply = self._exchange(RefOperation(slot, descriptor, path, '_svx__borrow'))
+            if not isinstance(reply, bytes) or len(reply) != 8:
+                raise SVXInheritanceError('SV Ref borrow must return an eight-byte control token')
+            identity, = struct.unpack('<Q', reply)
+            if identity == 0 or any(borrow.lease.identity == identity for borrow in self._live_borrows.values()):
+                raise SVXInheritanceError('SV Ref borrow returned a zero or duplicate live control token')
+            lease = _LiveLease(identity, leaf, readonly, source)
         token = object()
-        self._live_borrows[token] = identity, leaf, readonly
-        self._borrow_origins[token] = origin
-        self._live_borrow_sources[token] = source
+        self._live_borrows[token] = _LiveBorrow(lease, origin)
+        lease.users += 1
         return token
 
     def validate_ref_borrow(self, token):
@@ -249,7 +312,7 @@ class RefFrame(FixedSlotBorrows):
             return
         self._live_borrow(token)
         from .ref_policy import require_element_ref
-        descriptor, path, where = self._borrow_origins[token]
+        descriptor, path, where = self._live_borrows[token].origin
         require_element_ref(descriptor, path, where=where)
 
     def acquire_field_borrow(self, key, descriptor, path, storage):
@@ -268,7 +331,7 @@ class RefFrame(FixedSlotBorrows):
     def _live_borrow(self, token):
         self._check_access()
         try:
-            return self._live_borrows[token]
+            return self._live_borrows[token].lease
         except KeyError as error:
             raise svtypes.ExternalStorageClosedError('SVX live-slot borrow is closed') from error
 
@@ -280,27 +343,30 @@ class RefFrame(FixedSlotBorrows):
     def acquire_borrow_child(self, token, path):
         if token not in self._live_borrows:
             return super().acquire_borrow_child(token, path)
-        identity, descriptor, readonly = self._live_borrow(token)
-        child = self._acquire_live_borrow(self._live_slot(identity), descriptor, path, readonly)
-        root_descriptor, parent, where = self._borrow_origins[token]
-        self._borrow_origins[child] = root_descriptor, svtypes.FieldPath((*parent.segments, *path.segments)), where
+        lease = self._live_borrow(token)
+        child = self._acquire_live_borrow(self._live_slot(lease.identity), lease.descriptor, path, lease.readonly)
+        root_descriptor, parent, where = self._live_borrows[token].origin
+        self._live_borrows[child].origin = root_descriptor, svtypes.FieldPath((*parent.segments, *path.segments)), where
         return child
 
     def read_borrow_path(self, token, path):
         if token not in self._live_borrows:
             return super().read_borrow_path(token, path)
-        identity, descriptor, _ = self._live_borrow(token)
-        descriptor.resolve_path(path)
-        return self.read(self._live_slot(identity), descriptor, path)
+        lease = self._live_borrow(token)
+        lease.descriptor.resolve_path(path)
+        return self.read(self._live_slot(lease.identity), lease.descriptor, path)
 
     def write_borrow_path(self, token, path, operation, payload):
         if token not in self._live_borrows:
             return super().write_borrow_path(token, path, operation, payload)
-        identity, descriptor, readonly = self._live_borrow(token)
-        if readonly:
+        lease = self._live_borrow(token)
+        if lease.readonly:
+            if self._method_id is not None:
+                from ._native import reject_const_ref_write
+                reject_const_ref_write(f'{self._method_id}: {self._live_borrows[token].origin[2]}')
             raise svtypes.ExternalStorageError('external value binding is read-only')
-        descriptor.resolve_path(path)
-        return self.write(self._live_slot(identity), descriptor, path, operation, payload)
+        lease.descriptor.resolve_path(path)
+        return self.write(self._live_slot(lease.identity), lease.descriptor, path, operation, payload)
 
     def read_borrow(self, token):
         return self.read_borrow_path(token, svtypes.FieldPath())
@@ -313,19 +379,14 @@ class RefFrame(FixedSlotBorrows):
             return
         if token not in self._live_borrows:
             return super().release_borrow(token)
-        identity, descriptor, _ = self._live_borrow(token)
-        if any(other is not token and saved[0] == identity for other, saved in self._live_borrows.items()):
-            del self._live_borrows[token]
-            del self._borrow_origins[token]
-            del self._live_borrow_sources[token]
-            return
-        reply = self._exchange(RefOperation(self._live_slot(identity), descriptor,
-                                            svtypes.FieldPath(), '_svx__release'))
-        if reply not in (None, b''):
-            raise SVXInheritanceError('SV Ref release returned an unexpected payload')
+        lease = self._live_borrow(token)
+        if lease.users == 1:
+            reply = self._exchange(RefOperation(self._live_slot(lease.identity), lease.descriptor,
+                                               svtypes.FieldPath(), '_svx__release'))
+            if reply not in (None, b''):
+                raise SVXInheritanceError('SV Ref release returned an unexpected payload')
+        lease.users -= 1
         del self._live_borrows[token]
-        del self._borrow_origins[token]
-        del self._live_borrow_sources[token]
 
     @staticmethod
     def _borrow_label(key):
@@ -351,11 +412,7 @@ class RefFrame(FixedSlotBorrows):
             if self.protect_native and result.blocking:
                 self._pending_native = result
                 return result
-            try:
-                response = result.execute()
-            except BaseException as error:
-                response = error
-            self._replies.put(response)
+            self._replies.put(result.execute())
             result = self._requests.get()
         if isinstance(result, (RefResult, BaseException)):
             self._worker.join()
@@ -367,10 +424,7 @@ class RefFrame(FixedSlotBorrows):
         call, self._pending_native = self._pending_native, None
         if call is None:
             raise SVXInheritanceError('ref callback has no pending native operation')
-        try:
-            self._native_reply = call.execute()
-        except BaseException as error:
-            self._native_reply = error
+        self._native_reply = call.execute()
         self._native_ready = True
 
     def close(self):
@@ -390,11 +444,7 @@ class RefFrame(FixedSlotBorrows):
                 # Cleanup may log or use function-only native services. Drain
                 # those requests on the simulator thread before joining Python.
                 while isinstance(result, _NativeCall):
-                    try:
-                        reply = result.execute() if not result.blocking else self._stop_signal()
-                    except BaseException as error:
-                        reply = error
-                    self._replies.put(reply)
+                    self._replies.put(self._stop_signal() if result.blocking else result.execute())
                     result = self._requests.get()
                 self._worker.join()
                 if isinstance(result, _FrameStopped):
@@ -422,9 +472,9 @@ class RefCalls:
         self._next_id = 1
         self._frames = {}
 
-    def start(self, callback, slots, *, session=None, live_borrows=False, owner_fields=False):
+    def start(self, callback, slots, *, session=None, live_borrows=False, owner_fields=False, method_id=None):
         frame = RefFrame(callback, slots, session=session, live_borrows=live_borrows,
-                         owner_fields=owner_fields)
+                         owner_fields=owner_fields, method_id=method_id)
         identity = self._next_id
         self._next_id += 1
         self._frames[identity] = frame
@@ -437,6 +487,14 @@ class RefCalls:
             raise SVXInheritanceError(f'unknown or closed ref callback {identity}') from error
         try:
             result = frame.advance(reply)
+            if isinstance(result, _ProjectedTask):
+                return False, '_svx__projected_task', result.request, (result.receiver, result.method, result.context)
+            if isinstance(result, _SimulationDelay):
+                return False, '_svx__delay', b'', (result.duration, result.unit)
+            if isinstance(result, _MailboxCall):
+                return False, '_svx__mailbox', b'', (result.operation, *result.arguments)
+            if isinstance(result, _GroupWait):
+                return False, '_svx__group_wait', b'', (result.group, result.any_child)
             if isinstance(result, _NativeCall):
                 return False, '_svx__native', b''
             if isinstance(result, RefOperation):

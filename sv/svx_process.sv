@@ -30,6 +30,7 @@ class svx_process_manager#(string CATEGORY = "default");
 
   static function e_proc_state status(int index);
     if (procs.exists(index)) begin
+      if (procs[index] == null) return NOT_CREATED;
       return e_proc_state'(procs[index].status());
     end
     return index inside {[0:curr_id]} ? REMOVED : NOT_CREATED;
@@ -38,7 +39,7 @@ class svx_process_manager#(string CATEGORY = "default");
   static function void kill(int index);
     if (procs.exists(index)) begin
       request_cancel(index);
-      procs[index].kill();
+      if (procs[index] != null) procs[index].kill();
       // The executor removes this entry after the native stack has returned.
     end
   endfunction
@@ -262,6 +263,15 @@ class _svx__execution;
     stopping = 0;
   endtask
 
+  static task drain_process(int index);
+    forever begin
+      bit outstanding = 0;
+      foreach (active[id]) if (active[id].index == index) outstanding = 1;
+      if (!outstanding) return;
+      @(changed);
+    end
+  endtask
+
   static task reap_orphans();
     _svx__execution_job abandoned[$];
     foreach (active[index]) begin
@@ -283,10 +293,14 @@ function automatic int set_proc_index(chandle proc);
   return index;
 endfunction
 
-task automatic start_process(chandle proc, int parent_index = -1);
+task automatic start_process(chandle proc, int parent_index = -1, int reserved_index = -1);
   int index;
   _svx__execution_job request;
-  index = set_proc_index(proc);
+  if (reserved_index < 0) index = set_proc_index(proc);
+  else begin
+    index = reserved_index;
+    svx_proc_man::procs[index] = process::self();
+  end
   request = new(proc, 0, index);
   request.parent_index = parent_index;
   _svx__execution::submit(request);

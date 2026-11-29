@@ -17,6 +17,7 @@ def _child() -> None:
 
 def _shutdown_child() -> None:
     try:
+        assert svx.channel("shutdown-started").try_put_payload(b"running")
         svx.delay(100, "ns")
     finally:
         # Registries must remain usable until child cleanup has returned.
@@ -55,4 +56,7 @@ def run() -> None:
     group = svx.fork_join_none((_shutdown_child,))
     del group
     gc.collect()
+    # The shutdown probe needs a running child; join_none itself cannot
+    # guarantee that its body has already entered the try/finally.
+    assert svx.channel("shutdown-started").get_payload().data == b"running"
     svx.display("SVX_PROCESS_LIFETIME_PASS")

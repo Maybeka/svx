@@ -5,6 +5,66 @@ from svx._ref_continuation import RefCalls, RefFrame, RefOperation, RefResult
 from svx.errors import SVXInheritanceError
 
 
+@pytest.mark.parametrize('protected', [False, True])
+def test_native_none_result_is_delivered_once(protected):
+    from svx._ref_continuation import native_call, _NativeCall
+
+    frame = RefFrame(lambda slots: native_call(lambda: None, _svx_blocking=protected), {})
+    frame.protect_native = protected
+    result = frame.advance()
+    if protected:
+        assert isinstance(result, _NativeCall)
+        frame.execute_native()
+        result = frame.advance()
+    assert result == RefResult(None)
+    assert frame.closed and not frame._worker.is_alive()
+
+
+def test_binding_cleanup_failure_reaches_owner_after_context_reset():
+    from svx._ref_continuation import current_ref_frame
+
+    class FailedBinding:
+        def close(self):
+            assert current_ref_frame() is None
+            raise RuntimeError('binding cleanup failed')
+
+    frame = RefFrame(lambda slots: 7, {})
+    frame._bindings['test'] = FailedBinding()
+    with pytest.raises(RuntimeError, match='binding cleanup failed'):
+        frame.advance()
+    assert frame.closed and not frame._worker.is_alive()
+    frame.close()
+
+
+def test_cancel_drains_cleanup_after_a_handled_native_failure():
+    from threading import get_ident
+    from svx._ref_continuation import native_call, _NativeCall
+
+    observed = []
+    owner = get_ident()
+
+    def fail():
+        assert get_ident() == owner
+        raise ValueError('cleanup failure')
+
+    def callback(slots):
+        try:
+            native_call(lambda: None, _svx_blocking=True)
+        finally:
+            try:
+                native_call(fail)
+            except ValueError as error:
+                observed.append(str(error))
+            observed.append(native_call(get_ident))
+
+    frame = RefFrame(callback, {})
+    frame.protect_native = True
+    assert isinstance(frame.advance(), _NativeCall)
+    frame.close()
+    assert observed == ['cleanup failure', owner]
+    assert frame.closed and not frame._worker.is_alive()
+
+
 @pytest.mark.parametrize('swallow_stop', [False, True])
 def test_cancel_reclaims_callback_locals_without_automatic_gc(swallow_stop):
     import gc
@@ -143,7 +203,10 @@ def test_nonblocking_native_call_does_not_enter_protected_queue():
 
 @pytest.mark.parametrize('name,args,blocking', [
     ('delay', (1, 0), True), ('fork_join', ((),), True),
+    ('fork_join_any', ((),), True),
     ('group_await', (None,), True), ('channel_get_payload', ('channel',), True),
+    ('channel_peek_payload', ('channel',), True),
+    ('channel_put_payload', ('channel', 'bytes', '', 'raw', '', '', 0, b''), True),
     ('inheritance_call_sv', (1, 'check', b'', False), True),
     ('inheritance_call_sv', (1, 'check', b'', True), False),
     ('display', ('message',), False), ('signal_read', ('top.value',), False),
@@ -151,16 +214,53 @@ def test_nonblocking_native_call_does_not_enter_protected_queue():
 def test_native_proxy_classifies_task_bridges(name, args, blocking):
     from types import SimpleNamespace
     from svx._native import _RefNativeProxy
-    from svx._ref_continuation import _NativeCall
-    proxy = _RefNativeProxy(SimpleNamespace(**{name: lambda *args: b'result'}))
+    from svx._ref_continuation import _GroupWait, _MailboxCall, _NativeCall, _ProjectedTask, _SimulationDelay
+    proxy = _RefNativeProxy(SimpleNamespace(channel_try_put_payload=lambda *args: False, fork_join_none=lambda *args: 'group',
+                                            **{name: lambda *args: b'result'}))
     frame = RefFrame(lambda slots: getattr(proxy, name)(*args), {})
     frame.protect_native = True
     result = frame.advance()
-    if blocking:
+    if name == 'delay':
+        assert result == _SimulationDelay(*args)
+        assert frame.advance() == RefResult(None)
+        return
+    if name in {'fork_join', 'fork_join_any', 'group_await'}:
+        starts_children = name != 'group_await'
+        assert result == _GroupWait('group' if starts_children else args[0], name == 'fork_join_any')
+        assert frame.advance() == RefResult('group' if starts_children else None)
+        return
+    if name.startswith('channel_'):
+        assert result == _MailboxCall(name.split('_')[1], args)
+        result = frame.advance(b'result')
+    elif name == 'inheritance_call_sv' and blocking:
+        assert isinstance(result, _ProjectedTask)
+        assert (result.receiver, result.method, result.request) == args[:3]
+        result = frame.advance(b'result')
+    elif blocking:
         assert isinstance(result, _NativeCall)
         frame.execute_native()
         result = frame.advance()
     assert result == RefResult(b'result')
+
+
+@pytest.mark.parametrize('any_child', [False, True])
+def test_closing_join_cannot_launch_children_before_wait_is_refused(any_child):
+    from svx._ref_continuation import current_ref_frame, _SimulationDelay
+
+    launched = []
+
+    def callback(slots):
+        frame = current_ref_frame()
+        try:
+            frame.delay(1, 0)
+        finally:
+            frame.fork_group(launched.append, ('unexpected',), any_child=any_child)
+
+    frame = RefFrame(callback, {})
+    frame.protect_native = True
+    assert isinstance(frame.advance(), _SimulationDelay)
+    frame.close()
+    assert launched == []
 
 
 def serve(frame, storage):

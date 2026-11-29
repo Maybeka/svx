@@ -5,11 +5,15 @@ module ref_direction_matrix_tb;
   import ref_direction_matrix_pkg::*;
   Driver receiver;
   initial begin
-    int result, expected;
+    int result, expected, illegal_mode;
     svx_init();
     svx_load("tests.integration.ref_direction_matrix_entry");
     svx_start("ref-direction-matrix.prepare");
     `SVX_GET_OBJECT(Driver, "ref-direction-matrix", receiver)
+    if ($value$plusargs("REF_ILLEGAL_WAIT=%d", illegal_mode)) begin
+      result = receiver.outer_ref(actual_value, illegal_mode);
+      $fatal(1, "REF_ILLEGAL_WAIT_RETURNED %0d", result);
+    end
     for (int outer = 0; outer < 4; outer++) begin
       for (int inner = 0; inner < 4; inner++) begin
         actual_value = 3; observed = -1;

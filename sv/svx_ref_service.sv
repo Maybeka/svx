@@ -3,12 +3,6 @@
 
 // Channels contain only existing field operations and opaque SvTypes payloads.
 // The generated holder task, not this object, owns the actual ref formal.
-class _svx__ref_service_reply;
-  bit ok;
-  chandle payload;
-  string error;
-endclass
-
 virtual class _svx__ref_native_call;
   string method_id;
   byte unsigned request[$];
@@ -62,24 +56,24 @@ class _svx__ref_service_request;
   _svx__ref_native_call native_call;
   bit closing;
   local bit answered;
-  local mailbox #(_svx__ref_service_reply) replies = new();
+  local bit result_ok;
+  local chandle result_payload;
+  local string result_error;
 
   function void _svx__respond(bit ok, chandle payload, string error);
-    _svx__ref_service_reply reply = new();
     if (answered) $fatal(2, "SVX Ref service request answered twice");
-    reply.ok = ok;
-    reply.payload = payload;
-    reply.error = error;
+    result_ok = ok;
+    result_payload = payload;
+    result_error = error;
     answered = 1;
-    if (!replies.try_put(reply)) $fatal(2, "SVX Ref service reply publication failed");
   endfunction
 
   task _svx__wait(output bit ok, output chandle payload, output string error);
-    _svx__ref_service_reply reply;
-    replies.get(reply);
-    ok = reply.ok;
-    payload = reply.payload;
-    error = reply.error;
+    // A persistent completion flag also covers a reply published before wait.
+    wait (answered);
+    ok = result_ok;
+    payload = result_payload;
+    error = result_error;
   endtask
 endclass
 
@@ -493,6 +487,7 @@ endclass
 
 class _svx__ref_task_state;
   longint unsigned frame;
+  bit park_cancelled_invocation = 1;
   bit done;
   bit ok;
   string slot;
@@ -501,6 +496,8 @@ class _svx__ref_task_state;
   chandle response;
   _svx__ref_service_leases leases = new();
   longint unsigned next_function_id = 1;
+  extern task _svx__next_task(output svx_field_operation operation);
+  extern task _svx__service_lease(input svx_field_operation operation, output bit handled);
 endclass
 
 // Optional: handwritten dispatchable objects need not implement field borrowing.

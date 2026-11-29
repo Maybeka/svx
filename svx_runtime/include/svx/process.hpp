@@ -17,6 +17,12 @@ public:
   PythonProcess &operator=(const PythonProcess &) = delete;
 
   int exec();
+  PyObject *callable() const { return m_callable; }
+  void finish_frame(bool cancelled, bool failed) {
+    m_cancelled = cancelled;
+    m_failed = failed;
+    m_completed = true;
+  }
   void cancel_unstarted();
   void set_sv_index(int index);
   int sv_index() const;
@@ -45,7 +51,7 @@ public:
   const char *status() const;
   void await_all() const;
   void throw_if_failed() const;
-  void kill_all();
+  void request_kill();
   void invalidate();
   bool stale() const;
   void release_handle();

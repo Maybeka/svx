@@ -40,7 +40,7 @@ class Channel:
         type_name: str = "",
         content_type: str = "application/octet-stream",
     ) -> None:
-        require_blocking_operations_allowed("svx.Channel.put_payload()")
+        require_blocking_operations_allowed("svx.Channel.put_payload()", simulation_wait=True)
         payload = _coerce_payload(data, kind, type_name, content_type)
         _native.channel_put_payload(
             self.name,
@@ -54,7 +54,7 @@ class Channel:
         )
 
     def get_payload(self) -> Payload:
-        require_blocking_operations_allowed("svx.Channel.get_payload()")
+        require_blocking_operations_allowed("svx.Channel.get_payload()", simulation_wait=True)
         (
             kind,
             type_name,
@@ -75,7 +75,7 @@ class Channel:
         )
 
     def peek_payload(self) -> Payload:
-        require_blocking_operations_allowed("svx.Channel.peek_payload()")
+        require_blocking_operations_allowed("svx.Channel.peek_payload()", simulation_wait=True)
         (
             kind,
             type_name,

@@ -9,6 +9,85 @@ from svx.errors import SVXInheritanceError
 pytestmark = pytest.mark.usefixtures('dynamic_element_refs')
 
 
+@pytest.mark.parametrize('order', ['forward', 'reverse', 'interleaved'])
+def test_many_aliases_share_one_lease_and_release_only_the_last_user(order, monkeypatch):
+    codec = svtypes.Queue[svtypes.Int]()
+    descriptor = svtypes.FieldDescriptor(codec)
+    path = svtypes.FieldPath().index(0)
+
+    def work(slots):
+        with monkeypatch.context() as purpose:
+            purpose.setattr(svtypes, 'current_borrow_purpose', lambda: svtypes.BorrowPurpose.EXPLICIT)
+            tokens = [frame.acquire_borrow('words', descriptor, path) for _ in range(128)]
+        lease = frame._live_borrow(tokens[0])
+        assert lease.users == len(tokens)
+        assert all(frame._live_borrow(token) is lease for token in tokens)
+        if order == 'reverse':
+            tokens.reverse()
+        elif order == 'interleaved':
+            tokens = tokens[::2] + tokens[1::2]
+        for remaining, token in zip(range(128, 0, -1), tokens):
+            assert lease.users == remaining
+            frame.release_borrow(token)
+        assert lease.users == 0
+        assert not frame._live_borrows
+
+    frame = RefFrame(work, {'words': (codec, False)}, live_borrows=True)
+    try:
+        assert frame.advance().operation == '_svx__borrow'
+        step = frame.advance(struct.pack('<Q', 101))
+        assert step.operation == '_svx__release' and step.slot == '_svx__lease:101'
+        assert frame.advance(b'') == RefResult(None)
+    finally:
+        frame.close()
+
+
+def test_failed_last_release_preserves_lease_for_retry():
+    codec = svtypes.Queue[svtypes.Int]()
+
+    def work(slots):
+        token = frame.acquire_borrow('words', svtypes.FieldDescriptor(codec), svtypes.FieldPath().index(0))
+        lease = frame._live_borrow(token)
+        with pytest.raises(SVXInheritanceError, match='unexpected payload'):
+            frame.release_borrow(token)
+        assert lease.users == 1 and frame._live_borrow(token) is lease
+        frame.release_borrow(token)
+        assert lease.users == 0 and not frame._live_borrows
+
+    frame = RefFrame(work, {'words': (codec, False)}, live_borrows=True)
+    try:
+        assert frame.advance().operation == '_svx__borrow'
+        assert frame.advance(struct.pack('<Q', 101)).operation == '_svx__release'
+        assert frame.advance(b'invalid').operation == '_svx__release'
+        assert frame.advance(b'') == RefResult(None)
+    finally:
+        frame.close()
+
+
+def test_close_retires_all_alias_bookkeeping_before_worker_finally(monkeypatch):
+    codec = svtypes.Queue[svtypes.Int]()
+    finalizers = []
+
+    def work(slots):
+        with monkeypatch.context() as purpose:
+            purpose.setattr(svtypes, 'current_borrow_purpose', lambda: svtypes.BorrowPurpose.EXPLICIT)
+            tokens = [frame.acquire_borrow('words', svtypes.FieldDescriptor(codec),
+                                           svtypes.FieldPath().index(0)) for _ in range(32)]
+        try:
+            frame.read_borrow(tokens[0])
+        finally:
+            assert frame.closed and not frame._live_borrows
+            for token in tokens:
+                frame.release_borrow(token)
+            finalizers.append('closed')
+
+    frame = RefFrame(work, {'words': (codec, False)}, live_borrows=True)
+    assert frame.advance().operation == '_svx__borrow'
+    assert frame.advance(struct.pack('<Q', 101)).operation == 'read'
+    frame.close()
+    assert finalizers == ['closed'] and not frame._worker.is_alive()
+
+
 def test_independent_ref_actual_uses_stable_root_path_without_second_capture(monkeypatch):
 
     codec = svtypes.Queue[svtypes.Int]()
@@ -96,7 +175,7 @@ def test_repeated_stable_element_borrows_share_until_last_alias_retires(checked_
         step = frame.advance(svtypes.Int().pack(27))
         assert step.operation == '_svx__release'
         assert frame.advance(b'') == RefResult(None)
-        assert not frame._live_borrows and not frame._borrow_origins and not frame._live_borrow_sources
+        assert not frame._live_borrows
     finally:
         frame.close()
 

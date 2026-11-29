@@ -81,11 +81,12 @@ class svx_channel;
 
   function bit try_put(string name, chandle payload);
     require_compatible(name, payload);
-    return fifo.try_put(payload);
+    return fifo.try_put(payload) > 0;
   endfunction
 
   function bit try_get(output chandle payload);
-    return fifo.try_get(payload);
+    // A successful mailbox operation can return a positive count, not just 1.
+    return fifo.try_get(payload) > 0;
   endfunction
 
   function void clear();

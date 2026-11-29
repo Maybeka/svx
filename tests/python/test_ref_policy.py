@@ -124,16 +124,43 @@ def test_temporary_value_access_does_not_authorize_a_ref_or_its_child(monkeypatc
     assert frame.advance(struct.pack('<Q', 2)).operation == '_svx__release'
     assert frame.advance(b'').operation == '_svx__release'
     assert isinstance(frame.advance(b''), RefResult)
-    assert not frame._borrow_origins
+    assert not frame._live_borrows
 
 
 @pytest.mark.parametrize('direction', ['ref', 'const ref'])
 def test_direct_external_path_cannot_bypass_policy_via_native_route(monkeypatch, direction):
     from svx.inheritance import _exchange_sv_call
-    location = SimpleNamespace(kind='field', descriptor=svtypes.FieldDescriptor(svtypes.Queue[svtypes.Int]()),
+    location = SimpleNamespace(kind='field', readonly=False, descriptor=svtypes.FieldDescriptor(svtypes.Queue[svtypes.Int]()),
                                path=svtypes.FieldPath().index(0))
     monkeypatch.setattr(svtypes, 'external_storage_location', lambda value: location)
     contract = SimpleNamespace(parameters=(('item', direction, {}),))
     with pytest.raises(svtypes.ExternalStorageError, match='sv://policy/Sink#edit.item'):
         _exchange_sv_call(contract, 'sv://policy/Sink#edit', {'item': object()}, {},
                           lambda payload: pytest.fail('native call bypassed default policy'))
+
+
+@pytest.mark.parametrize('consent', [False, True])
+@pytest.mark.parametrize('source', ['sv://policy/Source#caller', None])
+def test_const_forward_uses_host_fatal_only_for_real_sv_binding(monkeypatch, consent, source):
+    from svx import _native
+
+    calls = []
+    monkeypatch.setattr(ref_policy, '_dynamic_element_refs_enabled', consent)
+    monkeypatch.setattr(_native, 'reject_const_ref_write', lambda *args: calls.append(args))
+    target = 'sv://policy/Sink#read'
+
+    def callback(slots):
+        for direction in ('const ref', 'ref'):
+            contract = SimpleNamespace(parameters=(('dst', direction, {}),))
+            if direction == 'ref':
+                with pytest.raises(svtypes.ExternalStorageError, match='read-only'):
+                    ref_policy.require_argument_refs(contract, target, {'dst': slots['src']})
+            else:
+                ref_policy.require_argument_refs(contract, target, {'dst': slots['src']})
+
+    frame = RefFrame(callback, {'src': (svtypes.Int(), True)}, method_id=source)
+    try:
+        assert frame.advance() == RefResult(None)
+    finally:
+        frame.close()
+    assert calls == ([(source + '.src', target + '.dst')] if source else [])

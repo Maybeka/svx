@@ -136,11 +136,11 @@ const char *ProcessGroup::status() const {
     }
   }
 
-  if (m_killed) {
-    return "killed";
-  }
   if (any_running) {
     return "running";
+  }
+  if (m_killed) {
+    return "killed";
   }
   if (all_finished) {
     return "finished";
@@ -171,7 +171,7 @@ void ProcessGroup::throw_if_failed() const {
   }
 }
 
-void ProcessGroup::kill_all() {
+void ProcessGroup::request_kill() {
   if (m_stale) throw std::runtime_error("SVX process group belongs to a stopped session");
   if (m_killed) return;
   const int caller = ExecutionContext::current_process_index();
@@ -184,7 +184,6 @@ void ProcessGroup::kill_all() {
       dpi::request_cancel_proc_svx(child->sv_index());
     }
   }
-  await_all();
   m_killed = true;
 }
 

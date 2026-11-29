@@ -16,6 +16,19 @@ def start(object_id, method_id, payload, function_context=False, protect_native=
     return identity
 
 
+def start_child(target):
+    """Start an actual fork branch; its callable has no SV formals to bind."""
+    from .runtime import codec_session
+
+    def invoke(_bindings):
+        target()
+        return b''
+
+    identity = _calls.start(invoke, {}, session=codec_session(), owner_fields=True)
+    _calls._frames[identity].protect_native = True
+    return identity
+
+
 def _start(object_id, method_id, payload, function_context=False):
     from . import inheritance as bridge
     from .runtime import codec_session
@@ -30,7 +43,7 @@ def _start(object_id, method_id, payload, function_context=False):
 
         def invoke_export(bindings):
             with svtypes.checked_library_sources(*bridge._checked_bridge_sources(None)):
-                svtypes.run_checked(target)
+                svtypes.run_with_variable_calls(target)
             return b''
 
         return _calls.start(invoke_export, {}, session=codec_session(), owner_fields=True)
@@ -60,13 +73,14 @@ def _start(object_id, method_id, payload, function_context=False):
         if function_context:
             from .callback_context import blocking_operations_disallowed
 
-            with blocking_operations_disallowed(f'executing SV function callback {method_id}'):
-                return bridge._dispatch_python_call(object_id, method_id, payload, ref_bindings=bindings)
+            with blocking_operations_disallowed(f'executing SV function callback {method_id}', allow_detach=True):
+                return bridge._dispatch_python_call(object_id, method_id, payload,
+                                                    ref_bindings=bindings if slots else None, checked_body=True)
         if slots:
             return bridge._dispatch_python_call(object_id, method_id, payload, ref_bindings=bindings)
         return bridge._dispatch_python_call(object_id, method_id, payload, checked_body=True)
 
-    identity = _calls.start(invoke, slots, session=codec_session(),
+    identity = _calls.start(invoke, slots, session=codec_session(), method_id=contract_id,
                             live_borrows=(contract.ref_task_borrows and not function_context
                                           or contract.ref_function_borrows and function_context),
                             owner_fields=not function_context or contract.ref_function_borrows)
@@ -82,7 +96,11 @@ def _start(object_id, method_id, payload, function_context=False):
     return identity
 
 
-def advance(identity, reply=None):
+def advance(identity, reply=None, error=None):
+    if error:
+        from .errors import SVXCancellationError
+        reply = (SVXCancellationError('SVX execution cancelled') if error.startswith('SVX1|cancelled|')
+                 else RuntimeError(error))
     return _calls.advance(identity, reply)
 
 

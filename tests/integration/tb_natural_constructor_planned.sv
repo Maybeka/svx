@@ -9,6 +9,8 @@ module tb;
   initial begin
     svx_init();
     svx_load("tests.integration.natural_constructor_bridge");
+    if ($test$plusargs("CTOR_BOUNDARY"))
+      svx_load("tests.integration.constructor_semantic_boundary");
     if ($test$plusargs("NATURAL_CONSTRUCTOR_FAIL_AFTER"))
       svx_start("natural_bridge.fail_planned");
     packet = new();

@@ -1,3 +1,4 @@
+#define PY_SSIZE_T_CLEAN
 #include <Python.h>
 
 #include <algorithm>
@@ -16,6 +17,16 @@
 #include "svx/signal.hpp"
 #include "svx/simulator_vpi.hpp"
 #include "svx/sv_dpi.hpp"
+
+PyObject *svx::python_channel_payload(void *payload) {
+  const auto *bytes = reinterpret_cast<const char *>(dpi::payload_data(payload));
+  return Py_BuildValue(
+      "sssssIy#", dpi::payload_kind(payload), dpi::payload_type_name(payload),
+      dpi::payload_content_type(payload), dpi::payload_unified_type_name(payload),
+      dpi::payload_encoding_fingerprint(payload), dpi::payload_binary_format_version(payload),
+      bytes == nullptr ? "" : bytes,
+      static_cast<Py_ssize_t>(dpi::payload_size(payload)));
+}
 
 namespace {
 
@@ -211,13 +222,44 @@ PyObject *py_display(PyObject *, PyObject *args) {
   Py_RETURN_NONE;
 }
 
+// A Python exception alone would let the caller suppress an illegal SV wait.
+bool simulation_wait_allowed(const char *operation, const char *reason = nullptr) {
+  const auto *source = svx::ExecutionContext::active_sv_function();
+  if (source == nullptr) return true;
+  const auto message = std::string(operation) + " is not allowed while " +
+      (reason != nullptr ? reason : std::string("executing SV function ") + source);
+  svx::dpi::svx_fatal_svx("SV function timing", message.c_str());
+  PyErr_SetString(g_context_error ? g_context_error : PyExc_RuntimeError, message.c_str());
+  return false;
+}
+
+PyObject *py_check_simulation_wait(PyObject *, PyObject *args) {
+  const char *operation, *reason;
+  if (!PyArg_ParseTuple(args, "ss", &operation, &reason) || !simulation_wait_allowed(operation, reason))
+    return nullptr;
+  Py_RETURN_NONE;
+}
+
+PyObject *py_reject_const_ref_write(PyObject *, PyObject *args) {
+  const char *slot = nullptr, *formal = nullptr;
+  if (!PyArg_ParseTuple(args, "s|s", &slot, &formal)) return nullptr;
+  const char *operation = formal ? "const ref forwarding" : "const ref write";
+  if (!require_context(operation)) return nullptr;
+  const auto message = formal
+      ? std::string("cannot pass live SV const ref ") + slot + " to writable ref " + formal
+      : std::string("cannot write live SV const ref ") + slot;
+  svx::dpi::svx_fatal_svx(operation, message.c_str());
+  PyErr_SetString(g_context_error ? g_context_error : PyExc_RuntimeError, message.c_str());
+  return nullptr;
+}
+
 PyObject *py_delay(PyObject *, PyObject *args) {
   double duration = 0.0;
   int unit_code = 0;
   if (!PyArg_ParseTuple(args, "di", &duration, &unit_code)) {
     return nullptr;
   }
-  if (!require_context("svx.delay()")) {
+  if (!require_context("svx.delay()") || !simulation_wait_allowed("svx.delay()")) {
     return nullptr;
   }
 
@@ -257,7 +299,8 @@ PyObject *py_fork(PyObject *args, svx::e_svx_fork_join_type fork_type,
   if (!PyArg_ParseTuple(args, "O", &callables)) {
     return nullptr;
   }
-  if (!require_context(api_name)) {
+  if (!require_context(api_name) ||
+      (fork_type != svx::FORK_JOIN_NONE && !simulation_wait_allowed(api_name))) {
     return nullptr;
   }
 
@@ -271,7 +314,14 @@ PyObject *py_fork(PyObject *args, svx::e_svx_fork_join_type fork_type,
 
   PyThreadState *thread_state = svx::ExecutionContext::current_thread_state();
   if (thread_state == nullptr) thread_state = PyThreadState_Get();
-  svx::start_process_group(group, fork_type);
+  try {
+    svx::start_process_group(group, fork_type);
+  } catch (const std::exception &e) {
+    svx::ExecutionContext::restore(thread_state);
+    delete group;
+    PyErr_SetString(PyExc_RuntimeError, e.what());
+    return nullptr;
+  }
   svx::ExecutionContext::restore(thread_state);
 
   if (fork_type == svx::FORK_JOIN) {
@@ -330,7 +380,7 @@ PyObject *py_group_await(PyObject *, PyObject *args) {
   if (group == nullptr) {
     return nullptr;
   }
-  if (!require_context("ProcessGroup.await_()")) {
+  if (!require_context("ProcessGroup.await_()") || !simulation_wait_allowed("svx.ProcessGroup.await_()")) {
     return nullptr;
   }
   PyThreadState *thread_state = svx::ExecutionContext::current_thread_state();
@@ -346,7 +396,7 @@ PyObject *py_group_await(PyObject *, PyObject *args) {
   Py_RETURN_NONE;
 }
 
-PyObject *py_group_kill(PyObject *, PyObject *args) {
+PyObject *py_group_request_kill(PyObject *, PyObject *args) {
   PyObject *capsule = nullptr;
   if (!PyArg_ParseTuple(args, "O", &capsule)) {
     return nullptr;
@@ -361,7 +411,7 @@ PyObject *py_group_kill(PyObject *, PyObject *args) {
   PyThreadState *thread_state = svx::ExecutionContext::current_thread_state();
   if (thread_state == nullptr) thread_state = PyThreadState_Get();
   try {
-    group->kill_all();
+    group->request_kill();
   } catch (const std::exception &error) {
     svx::ExecutionContext::restore(thread_state);
     PyErr_SetString(PyExc_RuntimeError, error.what());
@@ -759,7 +809,7 @@ PyObject *py_channel_put_payload(PyObject *, PyObject *args) {
                         &binary_format_version, &data)) {
     return nullptr;
   }
-  if (!require_context("Channel.put_payload()")) {
+  if (!require_context("Channel.put_payload()") || !simulation_wait_allowed("svx.Channel.put_payload()")) {
     PyBuffer_Release(&data);
     return nullptr;
   }
@@ -796,7 +846,7 @@ PyObject *py_channel_get_payload(PyObject *, PyObject *args) {
   if (!PyArg_ParseTuple(args, "s", &name)) {
     return nullptr;
   }
-  if (!require_context("Channel.get_payload()")) {
+  if (!require_context("Channel.get_payload()") || !simulation_wait_allowed("svx.Channel.get_payload()")) {
     return nullptr;
   }
 
@@ -815,15 +865,7 @@ PyObject *py_channel_get_payload(PyObject *, PyObject *args) {
   svx::ExecutionContext::restore(thread_state);
   if (cancelled) return raise_cancellation(thread_state);
 
-  PyObject *result = Py_BuildValue(
-      "sssssIy#", svx::dpi::payload_kind(payload),
-      svx::dpi::payload_type_name(payload),
-      svx::dpi::payload_content_type(payload),
-      svx::dpi::payload_unified_type_name(payload),
-      svx::dpi::payload_encoding_fingerprint(payload),
-      svx::dpi::payload_binary_format_version(payload),
-      reinterpret_cast<const char *>(svx::dpi::payload_data(payload)),
-      static_cast<Py_ssize_t>(svx::dpi::payload_size(payload)));
+  PyObject *result = svx::python_channel_payload(payload);
   svx::dpi::payload_destroy(payload);
   return result;
 }
@@ -833,7 +875,7 @@ PyObject *py_channel_peek_payload(PyObject *, PyObject *args) {
   if (!PyArg_ParseTuple(args, "s", &name)) {
     return nullptr;
   }
-  if (!require_context("Channel.peek_payload()")) {
+  if (!require_context("Channel.peek_payload()") || !simulation_wait_allowed("svx.Channel.peek_payload()")) {
     return nullptr;
   }
 
@@ -852,15 +894,7 @@ PyObject *py_channel_peek_payload(PyObject *, PyObject *args) {
   svx::ExecutionContext::restore(thread_state);
   if (cancelled) return raise_cancellation(thread_state);
 
-  return Py_BuildValue(
-      "sssssIy#", svx::dpi::payload_kind(payload),
-      svx::dpi::payload_type_name(payload),
-      svx::dpi::payload_content_type(payload),
-      svx::dpi::payload_unified_type_name(payload),
-      svx::dpi::payload_encoding_fingerprint(payload),
-      svx::dpi::payload_binary_format_version(payload),
-      reinterpret_cast<const char *>(svx::dpi::payload_data(payload)),
-      static_cast<Py_ssize_t>(svx::dpi::payload_size(payload)));
+  return svx::python_channel_payload(payload);
 }
 
 PyObject *py_channel_try_put_payload(PyObject *, PyObject *args) {
@@ -926,15 +960,7 @@ PyObject *py_channel_try_get_payload(PyObject *, PyObject *args) {
   if (payload == nullptr) {
     Py_RETURN_NONE;
   }
-  PyObject *result = Py_BuildValue(
-      "sssssIy#", svx::dpi::payload_kind(payload),
-      svx::dpi::payload_type_name(payload),
-      svx::dpi::payload_content_type(payload),
-      svx::dpi::payload_unified_type_name(payload),
-      svx::dpi::payload_encoding_fingerprint(payload),
-      svx::dpi::payload_binary_format_version(payload),
-      reinterpret_cast<const char *>(svx::dpi::payload_data(payload)),
-      static_cast<Py_ssize_t>(svx::dpi::payload_size(payload)));
+  PyObject *result = svx::python_channel_payload(payload);
   svx::dpi::payload_destroy(payload);
   return result;
 }
@@ -947,12 +973,14 @@ PyMethodDef methods[] = {
     {"waveform_command", py_waveform_command, METH_VARARGS, "Control waveform recording"},
     {"display", py_display, METH_VARARGS, "Display through SVX"},
     {"delay", py_delay, METH_VARARGS, "Delay through SVX"},
+    {"check_simulation_wait", py_check_simulation_wait, METH_VARARGS, nullptr},
+    {"reject_const_ref_write", py_reject_const_ref_write, METH_VARARGS, nullptr},
     {"fork_join", py_fork_join, METH_VARARGS, "SV-backed fork/join"},
     {"fork_join_any", py_fork_join_any, METH_VARARGS, "SV-backed fork/join_any"},
     {"fork_join_none", py_fork_join_none, METH_VARARGS, "SV-backed fork/join_none"},
     {"group_status", py_group_status, METH_VARARGS, "Return group status"},
     {"group_await", py_group_await, METH_VARARGS, "Await group"},
-    {"group_kill", py_group_kill, METH_VARARGS, "Kill group"},
+    {"group_request_kill", py_group_request_kill, METH_VARARGS, "Request group cancellation without yielding"},
     {"set_exception_policy", py_set_exception_policy, METH_VARARGS,
      "Set SVX exception policy"},
     {"inheritance_bind", py_inheritance_bind, METH_VARARGS,
@@ -1085,12 +1113,14 @@ static int inheritance_call_python(unsigned long long object_id,
   PyThreadState *previous_state = PyThreadState_Get();
   PyThreadState *idle_state = svx::runtime_idle_thread_state();
   if (idle_state == nullptr) idle_state = previous_state;
+  const bool restore_synchronous_caller = function_context &&
+      !call_frame.evaluator_belongs_elsewhere(previous_state);
   PyObject *inherited_context = nullptr;
   // Nested calls inherit their causal caller, not whichever SV process ran
   // last. Synchronous constructor callbacks also need the caller's capture context.
   auto *parent_state = static_cast<PyThreadState *>(call_frame.parent_evaluator());
   if (parent_state != nullptr ||
-      (function_context && !call_frame.evaluator_belongs_elsewhere(previous_state))) {
+      restore_synchronous_caller) {
     PyThreadState_Swap(parent_state == nullptr ? previous_state : parent_state);
     inherited_context = PyContext_CopyCurrent();
     if (inherited_context == nullptr) PyErr_Clear();
@@ -1128,8 +1158,11 @@ static int inheritance_call_python(unsigned long long object_id,
     if (owns_callback_state) PyThreadState_Clear(callback_state);
     // The last running callback may belong to an unrelated suspended SV
     // process and can finish before this one. Never restore that borrowed state.
-    // Python->SV wrappers restore their own saved caller state on return.
-    PyThreadState_Swap(owns_callback_state ? idle_state : previous_state);
+    // A synchronous function cannot suspend its causal caller. Restore it now:
+    // another DPI callback can run before the outer Python->SV wrapper returns.
+    // Task callbacks still use idle state to avoid non-LIFO borrowed lifetimes.
+    PyThreadState_Swap(!owns_callback_state || restore_synchronous_caller
+                          ? previous_state : idle_state);
     if (owns_callback_state) PyThreadState_Delete(callback_state);
     call_frame.close();
     if (acquire_gil) PyGILState_Release(gstate);
@@ -1148,7 +1181,8 @@ static int inheritance_call_python(unsigned long long object_id,
   bool callback_ok = false;
   bool callback_disabled = false;
   {
-    svx::ExecutionContext context(std::string("svx_inheritance('") + method_id + "')", process_index);
+    svx::ExecutionContext context(std::string("svx_inheritance('") + method_id + "')", process_index,
+                                  function_context);
     const std::uint8_t *data = request == nullptr ? nullptr : svx::dpi::payload_data(request);
     const std::size_t size = request == nullptr ? 0 : svx::dpi::payload_size(request);
     PyObject *module = PyImport_ImportModule("svx.inheritance");
@@ -1302,7 +1336,7 @@ extern "C" int svx_inheritance_create_python(const char *class_id,
   }
   PyGILState_STATE gstate = PyGILState_Ensure();
   svx::ExecutionContext context(std::string("svx_inheritance_create('") +
-                                (class_id ? class_id : "") + "')");
+                                (class_id ? class_id : "") + "')", -1, true);
   const std::uint8_t *data = request == nullptr ? nullptr : svx::dpi::payload_data(request);
   const std::size_t size = request == nullptr ? 0 : svx::dpi::payload_size(request);
   PyObject *module = PyImport_ImportModule("svx.inheritance");

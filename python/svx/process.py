@@ -21,7 +21,7 @@ class ProcessGroup:
         return ProcessStatus(_native.group_status(self._capsule))
 
     def await_(self) -> None:
-        require_blocking_operations_allowed("svx.ProcessGroup.await_()")
+        require_blocking_operations_allowed("svx.ProcessGroup.await_()", simulation_wait=True)
         _native.group_await(self._capsule)
 
     def kill(self) -> None:

@@ -16,11 +16,12 @@ struct ExecutionContext::State {
   std::string source;
   PyThreadState *thread_state;
   int process_index;
+  bool sv_function;
   std::shared_ptr<State> previous;
   std::unique_ptr<InheritanceCallFrame> call_frame;
 };
 
-ExecutionContext::ExecutionContext(std::string source, int process_index) {
+ExecutionContext::ExecutionContext(std::string source, int process_index, bool sv_function) {
   PyThreadState *thread_state = PyThreadState_Get();
   std::shared_ptr<State> previous;
   auto it = g_contexts.find(thread_state);
@@ -37,7 +38,7 @@ ExecutionContext::ExecutionContext(std::string source, int process_index) {
     call_frame = std::make_unique<InheritanceCallFrame>(context, thread_state, source);
   }
   m_state = std::make_shared<State>(State{std::move(source), thread_state,
-      process_index, std::move(previous), std::move(call_frame)});
+      process_index, sv_function, std::move(previous), std::move(call_frame)});
   g_contexts[thread_state] = m_state;
 }
 
@@ -55,6 +56,14 @@ ExecutionContext::~ExecutionContext() {
 bool ExecutionContext::is_active() {
   PyThreadState *thread_state = PyThreadState_Get();
   return thread_state != nullptr && g_contexts.contains(thread_state);
+}
+
+const char *ExecutionContext::active_sv_function() {
+  auto it = g_contexts.find(PyThreadState_Get());
+  if (it != g_contexts.end())
+    for (auto *state = it->second.get(); state; state = state->previous.get())
+      if (state->sv_function) return state->source.c_str();
+  return nullptr;
 }
 
 PyThreadState *ExecutionContext::current_thread_state() {
