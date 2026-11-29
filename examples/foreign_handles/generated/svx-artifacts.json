@@ -267,11 +267,11 @@
       },
       {
         "path": "../../../sv/svx_inheritance.sv",
-        "sha256": "18e3cb383f87963e997a46bb1d8c71441d1656ac8377f3f92039f8dbc7ebad72"
+        "sha256": "49f6bbdfc70664087637437bd55c5d94b2f406b8774e89f40a98b4902d739e41"
       },
       {
         "path": "../../../sv/svx_ref_service.sv",
-        "sha256": "c71563557308cc461dbc5926d392dac56553ae4b4d2262be0d9d6d00595e281e"
+        "sha256": "d813bc706311c3154bb52f9317150245368aceb736f0ca79fe212cda8d3f25b2"
       }
     ]
   },

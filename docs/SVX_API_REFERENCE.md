@@ -42,8 +42,10 @@ normalization/identity APIs. An incomplete dependency is rejected at startup
 and declaration/canonical-manifest generation, not diagnosed as an invalid
 user annotation merely because a dependency API is missing.
 Startup also requires `SvObject.codec_template()` before allocating its session.
-SvTypes `1.5.0` provides the public checked-call, source-observer and scoped-storage
-APIs used by Ref; earlier releases are insufficient. Import errors identify
+This checkout also requires the public SvTypes entry points
+`run_with_variable_calls` and `run_with_variable_formals`. Use the matching
+editable SvTypes checkout during development; a matching version number alone
+does not establish those capabilities. Import errors identify
 missing API names and the installation action. Python, SV and `libsvx` must share
 the full product version, so rebuild the native library and SV runtime when
 upgrading. The [release contract](RELEASE.md) owns current installation,
@@ -101,6 +103,23 @@ This is distinct from cooperative `kill()`: arbitrary user SV tasks still need
 to return or observe cooperative cancellation before `kill()` can finish.
 
 Function callbacks and constructors reject SVX task/wait operations before dispatch.
+In a real SV function callback or constructor this includes `svx.delay(0)`,
+blocking channel put/get/peek, `fork_join` / `fork_join_any`, and waiting on
+a process group. These calls are fatal even if they could finish immediately;
+use `try_put_payload` / `try_get_payload` for nonblocking channel access.
+`svx.fork_join_none(...)` is different: it schedules detached children without
+waiting or advancing the caller. The group handle is available before any
+child starts. As in SV, a child becomes runnable when the launching process
+blocks or terminates; the child can delay even when launched from a function.
+An SV task called from the child runs its statements preceding its first wait
+in that branch's scheduling region. A zero delay yields within that region;
+it is neither a Python sleep nor an extra yield by the parent.
+The launch does not extend the lifetime of the function's formals. Framework
+cleanup hooks still cannot start new work. Recompile `svx_pkg` together with
+the native runtime to use the nonblocking launch gateway.
+Catching your own Python exception and then completing the
+callback normally is still allowed. In a task callback, simulation delays
+remain available.
 Function methods and projected field operations use nonblocking SV function gateways.
 Manifest declarations do not statically analyze arbitrary Python method bodies.
 Regenerate all bridge artifacts when updating the generator/runtime together.
@@ -126,6 +145,17 @@ response records remain private transport implementation details.
 See the [SV methods](../tests/integration/checked_sv_directions.sv) and
 [Python caller](../tests/integration/checked_sv_directions_entry.py) for a timed
 call, observation during the call, cancellation/reentry and collection copy-out.
+
+Passing the same writable variable as both `Ref` and `Inout` does not merge
+the two formals. For an initial value of 10, writing 21 through `Ref` changes
+the actual immediately; the `Inout` formal still contains 10. Assigning 31
+to that formal leaves the actual at 21 until successful return publishes 31.
+If the callback raises or the response fails decoding, the actual remains 21.
+Two output formals are independent too: the Python caller publishes them in
+declaration order, not in order of assignment in the method body. See the
+[alias testbench](../tests/integration/alias_commit_tb.sv) and its
+[Python counterpart](../tests/integration/alias_commit_entry.py).
+
 Collection arguments accept plain lists/maps or materialized SvTypes
 Array/DynArray/Queue/AssocArray descriptors; the latter supply their public
 .value snapshot without changing the formal prototype. Automatic collection
@@ -164,12 +194,19 @@ entered through the task-shaped `svx_start` boundary.
 When SV invokes an annotated Python method, SvTypes supplies scoped formals
 without changing the method's signature or parameter order. Read or write each
 formal through `.value`, including ordinary `T`/`Input[T]` parameters. Input
-starts as an independent value; Output starts unassigned; Inout starts as an
-independent copy. Output and Inout publish only on normal return, after all
+and Inout start as independent copies of their inputs. Output starts with
+the SV formal's initial value, not the caller's old value: for example,
+`output logic [7:0]` starts at all X. Leaving it untouched still copies
+that value back. To use this behavior, regenerate both sides with SvTypes
+providing `run_with_variable_formals`. A standalone Python
+`svtypes.run_checked` call still starts its own Output unassigned.
+Output and Inout publish only on normal return, after all
 destinations have been prepared. This also applies to methods with no Ref
 parameters, including static and explicit-base callbacks. Declared directions
 must match the SV prototype; a `const ref` uses a Ref formal with a readonly
-binding. Checked bodies cannot save or return a parameter carrier. Untyped
+binding. Keeping a Python name for a formal does not keep the formal alive:
+after the call, neither that name nor a member view obtained through it can
+read or write the expired slot. A detached value snapshot remains usable. Untyped
 explicit-manifest implementations without Ref retain their existing value/holder
 convention. An explicit `parameters=` declaration containing `ref` or `const ref`
 also supplies the checked Python parameter contract, including the other
@@ -438,7 +475,8 @@ slots without waiting for garbage collection.
 An Input formal, or an already assigned Output/Inout formal, can also be
 forwarded as a nested Ref to its own private variable. Input changes do not
 escape to its caller; Output/Inout still publish only at their normal return
-boundary. An unassigned Output does not gain an initial value through this path.
+boundary. Forwarding does not initialize an unassigned Python-local Output;
+an incoming SV Output already has its SV formal's initial value.
 
 The [mixed Ref example](../tests/integration/ref_mixed_roots_entry.py) and
 [SV testbench](../tests/integration/ref_mixed_roots_tb.sv) cover Int/String
@@ -533,9 +571,13 @@ def update(self, count: svx.Ref[svtypes.Int]) -> svx.Function:
 ```
 
 The carrier accesses the live SV formal; it is not an input/output snapshot.
-`const ref` in the SV declaration makes that storage read-only. It does not
-deep-freeze an object reached through a handle. Borrowed carriers cannot be saved
-or returned. Function callbacks cannot invoke timing operations.
+`const ref` in the SV declaration makes that storage read-only. Attempting to
+write the live SV slot is a simulation fatal, even under `REPORT`. This does
+not deep-freeze an object reached through a handle, or change the behavior of
+an ordinary Python-owned read-only binding. A Python name cannot extend a
+borrow past its callback: keep a value snapshot for later use, not a live
+slot. The checked Python convention can also reject storing the carrier.
+Function callbacks cannot invoke timing operations.
 
 Function callbacks also exercise live enum, packed/unpacked struct, string,
 real/shortreal, container-root and class/interface-handle Ref access. Fixed-array
@@ -664,15 +706,13 @@ def update():
     bump(driver.values[1])
 ```
 
-The exported body runs under the same SvTypes checked-source rules as a task
-callback. Declare carriers in named assignments and do not save member carriers.
-Ordinary Python unpacking, comprehensions, lambdas, generators, context managers,
-pattern matching, and dynamic access to ordinary attributes and methods remain
-available. These forms do not grant permission to save or capture a carrier:
-forward Ref actuals only through explicit parameter contracts, and never retain
-one in a closure or deferred generator. Read or copy values for deferred work.
-The checked entry enforces this usage contract; it is not a restricted Python
-language or a sandbox against deliberate bypasses.
+The export uses SvTypes to bind actuals at calls with declared parameter
+directions. It does not opt the whole Python body into `svtypes.run_checked`.
+For example, assigning a local carrier to a second name or storing it in a
+dictionary is ordinary Python. When a helper needs an actual SV slot, declare
+its Ref formal explicitly. Retaining a Python reference does not extend that
+formal's lifetime or grant write access to a const actual. Read its value
+while the formal is active if the value will be needed later.
 `svx_start` still checks runtime readiness and applies its configured
 exception policy. An older SV runtime without the new internal startup entry
 keeps its legacy startup path; that path does not gain moving-field Ref support.
@@ -682,11 +722,14 @@ SV supervisor created during static initialization retires ended field-service
 scopes without another SVX call. Cleanup runs when that independent process is
 scheduled at the same simulation time, not before the disabling process can
 execute its next statement. The supervisor is outside the user's fork tree.
-Potentially blocking native calls run on a shared independent SV executor; plain
-Ref reads/writes and function calls keep their direct path. Python process
-children use the same executor. External `process.kill()` or `disable` stops the
-public waiter, requests cancellation, and lets the protected native/Python stack
-return normally before its resources are released. The generated-entry regression
+Projected SV tasks, delays, channel operations and group waits run in the
+calling SV process's scheduling region. The Python worker waits for the result
+without keeping a native activation on the timed SV stack. Forks start real
+SV child branches; join waits for all, join_any for the first, and join_none
+does not yield. Other native services that require a protected activation use
+an independent executor. External `process.kill()` or `disable` stops the
+public waiter and requests cancellation; pending work and payload ownership
+are retired without undoing completed SV effects. The generated-entry regression
 checks `finally`, frame weak references, field leases and concurrent-call isolation.
 Queued work cancelled before execution does not run its body. Cancellation also
 propagates to nested Python children; ordinary completion does not cancel detached
@@ -768,8 +811,9 @@ Passing it onward to an SV Ref formal aliases this local variable, not the
 original caller's actual. The public scoped-storage interface temporarily
 gives the local formal its own native slot and restores its latest value on
 return or cancellation. Outer Input never copies back; outer Output/Inout
-still copy back only on successful return. Output must be assigned before it
-is forwarded as a readable or Ref actual. A Ref forwarded through another Ref
+still copy back only on successful return. An Output must have a value before it
+is forwarded as a readable or Ref actual; the initial value of a native SV
+formal satisfies this requirement. A Ref forwarded through another Ref
 continues to alias the original actual instead. The direction-matrix fixture
 covers all 16 direction pairs for both functions and timed tasks, including
 the distinction between live writes and boundary copyout.
@@ -1291,7 +1335,7 @@ private classes inherit their private classification.
 | Private | Runtime metadata | `SVX_SV_RUNTIME_ABI_VERSION`, `SVX_SV_PRODUCT_VERSION` |
 | Private | Runtime DPI imports | `svx_runtime_init`, `svx_runtime_init_with_signal_declarations`, `svx_runtime_load`, `svx_runtime_start`, `svx_runtime_shutdown`, `svx_runtime_abi_version`, `svx_runtime_state_name` |
 | Private | Process types | `svx_process_manager`, `svx_proc_man`, `e_proc_state`, `e_svx_fork_join_type`, `e_svx_time_unit` |
-| Private | Process implementation | `svx_process__exec`, `svx_process__set_svobj_idx`, `set_proc_index`, `start_process`, `proc_status_svx`, `kill_proc_svx`, `request_cancel_proc_svx`, `await_proc_svx`, `delay_svx`, `fork_svx` |
+| Private | Process implementation | `svx_process__exec`, `svx_process__set_svobj_idx`, `set_proc_index`, `start_process`, `proc_status_svx`, `kill_proc_svx`, `request_cancel_proc_svx`, `await_proc_svx`, `delay_svx`, `fork_svx`, `_svx__fork_none_svx`, `_svx__detached_start`, `_svx__process_begin` |
 | Private | Protected execution | `_svx__execution`, `_svx__execution_job`, `_svx__execution_ownership`, `_svx__process_chain`, `_svx__execution_enter`, `_svx__execution_leave`, `_svx__process_cancel_unstarted`, `_svx__ref_execute_native`, `_svx__ref_step_native` |
 | Private | Enum members | `FINISHED`, `RUNNING`, `WAITING`, `SUSPENDED`, `KILLED`, `NOT_CREATED`, `REMOVED`, `FORK_JOIN`, `FORK_JOIN_ANY`, `FORK_JOIN_NONE`, `SVX_TIME_S`, `SVX_TIME_MS`, `SVX_TIME_US`, `SVX_TIME_NS`, `SVX_TIME_PS`, `SVX_TIME_FS` |
 | Private | Channel storage and cancellation | `svx_channel`, `svx_channel_registry`, `svx_channel_put_payload_cancelable`, `svx_channel_get_payload_cancelable`, `svx_channel_peek_payload_cancelable` |
@@ -1300,10 +1344,10 @@ private classes inherit their private classification.
 | Private | Object registries | `svx_object_id_allocator`, `svx_external_handle_registry`, `svx_inheritance_registry` |
 | Private | Typed class reference adapters | `svx_class_reference`, `svx_class_reference_endpoint` |
 | Private | Callback execution isolation | `svx_callback_contexts`, `svx_inheritance_context_id`, `_svx__python_callback_depth` |
-| Private | Ref callback frames and invocation supervision | `svx_ref_begin`, `svx_ref_step`, `svx_ref_step_task`, `svx_ref_close`, `_svx__invocation`, `_svx__ref_cancel_call`, `_svx__export_invocation`, `_svx__run_export`, `_svx__runtime_start_ready`, `_svx__runtime_start_error` |
+| Private | Ref callback frames and invocation supervision | `svx_ref_begin`, `svx_ref_step`, `svx_ref_step_task`, `svx_ref_close`, `_svx__projected_target`, `_svx__delay_arguments`, `_svx__task_failure`, `_svx__mailbox_arguments`, `_svx__mailbox_commit`, `_svx__mailbox_call`, `_svx__group_arguments`, `_svx__wait_members`, `_svx__invocation`, `_svx__ref_cancel_call`, `_svx__export_invocation`, `_svx__run_export`, `_svx__runtime_start_ready`, `_svx__runtime_start_error` |
 | Private | Staged construction context | `svx_construction_frame`, `svx_construction_context`, `svx_constructor_ids`, `svx_constructor_cache`, `svx_constructor_cache_registry` |
 | Private | Field envelopes | `svx_field_operation`, `svx_field_take_u32`, `svx_field_take_bytes`, `svx_field_operation_unpack` |
-| Private | Ref task services | `_svx__ref_service_reply`, `_svx__ref_service_request`, `_svx__ref_service_context`, `_svx__ref_service_endpoint`, `_svx__ref_service_leases`, `_svx__ref_task_state`, `_svx__ref_field_owner`, `_svx__ref_task_pump` |
+| Private | Ref task services | `_svx__ref_service_request`, `_svx__ref_service_context`, `_svx__ref_service_endpoint`, `_svx__ref_service_leases`, `_svx__ref_task_state`, `_svx__ref_field_owner`, `_svx__ref_task_pump` |
 | Private | Native Ref actual storage | `_svx__ref_slot`, `_svx__typed_ref_slot`, `_svx__ref_slot_factory`, `_svx__typed_ref_factory`, `_svx__ref_slot_store`, `_svx__ref_slot_service` |
 | Private | Typed native Ref invocation | `_svx__ref_value_call`, `_svx__const_ref_value_call`, `_svx__ref_native_call`, `_svx__ref_native_factory`, `_svx__ref_native_calls`, `_svx__ref_path_bytes`, `_svx__ref_lookup_receiver`, `_svx__ref_decode_call`, `_svx__ref_invoke_lease` |
 | Private | Object dispatch and lifecycle | `svx_create_object`, `svx_create_object_function`, `svx_invoke_object`, `svx_invoke_object_function`, `svx_invoke_static`, `svx_invoke_static_function`, `svx_release_object`, `svx_release_object_function`, `svx_publish_object`, `svx_require_published_object` |

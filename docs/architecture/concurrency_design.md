@@ -7,11 +7,11 @@ are indexed in [Examples](../../examples/README.md).
 ## Dispatch Path
 
 ```text
-Python fork primitive
-  -> native PythonProcess objects and group
-  -> exported fork_svx task
-  -> SV forked processes publish their indices
-  -> svx_process__exec enters each Python callable
+join/any/none -> reserve indices; launch SV branches in the caller's fork tree
+              -> each child runs a synchronous Python worker
+              -> projected SV tasks, delays and mailbox operations run in the calling SV branch
+join_none returns the group; join waits for all children; join_any waits for the first.
+An explicit group await waits for all members without changing their lifetime.
 ```
 
 The simulator owns runnable order and time. Each callable has a distinct
@@ -21,11 +21,14 @@ SV primitive yields to the simulator, not to a Python scheduler.
 
 ## Startup And Completion
 
-The SV implementation uses a zero-delay yield before returning a join-none
-group so children can enter `start_process` and publish their process indices.
-It does not implement a separate startup acknowledgement protocol. Completion
-and group waits use the SV process/event machinery; group status is derived
-from its children rather than from the lifetime of a Python handle.
+Returning a join-none group does not yield, including at zero simulation time.
+Its reserved indices can already be awaited or cancelled. A child that has
+started runs until it needs to suspend. For example, a projected SV task that
+writes a field before its first delay performs that write in the caller's
+scheduling region. The Python worker is parked during the task; disabling the
+SV branch does not tear a running Python stack out of the simulator.
+A separate supervisor retires reservations killed before their first statement.
+Group completion uses SV events, not the lifetime of a Python handle.
 
 ## Cooperative Stop
 

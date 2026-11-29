@@ -1274,7 +1274,9 @@ experiment temporarily binds that formal's local storage, not its original
 caller. Nested forwarding reuses the same temporary slot. The binding restores
 the local value before the enclosing direction contract performs its normal
 copyout; exception/cancellation cleanup does not publish an outer value formal.
-Unassigned Output remains an error before allocation. This is part of the
+An unassigned Python-local Output remains an error before allocation; the
+[SV callback Output contract](SVX_API_REFERENCE.md) instead carries the
+initial value of the actual SV formal. Scoped local storage is part of the
 isolated dependency patch, not a new released SvTypes API.
 The root route is not a saved-address or value-copy mechanism and is independent
 of the experimental Python-local migration patch. Existing artifacts must be
