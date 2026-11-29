@@ -45,6 +45,13 @@ The component constructor keeps the ordinary `new(name, parent)` signature.
 The factory wrapper binds Python metadata and creates the Python Test before
 returning the component; binding is not delayed until build_phase.
 
+The bridge calls and waits for the SV base's `run_phase` before it raises
+its objection and enters Python. A base may wait for independent SV work
+and then return, but it must not block waiting for an event or transaction
+that only this Python `run_phase` can produce. To observe Python traffic,
+start an independent SV monitor and let the base phase return, as this
+example does. UVMX does not run the two phase bodies in parallel.
+
 The fixed callback bridge delegates transport to the public
 `svx.callbacks.CallbackAdapter` interface. UVMX controls only UVM test
 registration, phase forwarding and objections; it does not hand-author SVX

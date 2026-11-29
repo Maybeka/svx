@@ -282,6 +282,24 @@ remain usable. A constructorless registered-ID view can wrap an existing SVX
 dispatchable endpoint, not an arbitrary raw class handle. Failed attachment
 retires only the new Python binding when the endpoint is caller-owned.
 
+For construction, distinguish three entry points:
+
+- A Python-initiated mirror call is responsible for the selected SV constructor.
+  Python argument evaluation and ordinary Python work after that constructor
+  returns are not part of the SV constructor.
+- When an outer SV `new` calls into a Python initializer, the outer construction
+  is still active. A return from a nested `super.new` is not completion of the
+  outer constructor. A timing violation or failure to complete the required
+  base construction is fatal even with the Python exception policy set to REPORT.
+- Attaching to an existing handle must not call a constructor or change the
+  handle's ownership. If an attachment fails, the underlying SV object still
+  exists and already-visible writes are not undone.
+
+Retiring an SVX binding cannot revoke a handle already stored by user SV code or
+undo visible writes. Do not rely on catching a failed SV construction to retry it.
+If observers must never see a partly initialized object, publish it only after
+initialization succeeds.
+
 Malformed codec bytes and an SV fatal are not recoverable transactions. A concrete
 unpacker may already have changed values before detecting trailing data. Container
 slice operations are not atomic batches either. Do not infer general rollback from
