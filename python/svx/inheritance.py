@@ -5088,15 +5088,19 @@ def _emit_sv_deep_field_access_body(codec: Any, expression: str, field_id: str,
 
     descriptor = svtypes.FieldDescriptor(codec)
     packer = svtypes.sv_packer_expression(codec)
-    from .struct_contract import _contains_native_reference, _convert_native_reference
+    from .struct_contract import _contains_native_reference, _convert_native_reference, _reference_schema_typedefs
     schema = svtypes.schema_descriptor(codec).to_dict()['schema']
     native_reference = _contains_native_reference(schema)
     read = ['    ' + line for line in _emit_sv_field_value_pack(
         codec, expression, field_id, schema=schema, packer=packer)]
     replacement = '{field_wire}' if isinstance(codec, Queue) else 'field_wire'
     write = [f'    {expression} = {replacement};']
+    native_declarations = []
     if native_reference:
-        write = _convert_native_reference(schema, 'field_wire', expression, encode=False, where=field_id)
+        native_declarations = _reference_schema_typedefs(schema, 'field_native_t', native=True)
+        native_declarations.append('field_native_t field_native;')
+        write = _convert_native_reference(schema, 'field_wire', 'field_native', encode=False, where=field_id)
+        write.append(f'    {expression} = field_native;')
     lines = [f"if (operation.path_kind.size() == {depth}) begin",
              "  if (operation.code == 0) begin",
              *read,
@@ -5105,6 +5109,7 @@ def _emit_sv_deep_field_access_body(codec: Any, expression: str, field_id: str,
     if not _field_readonly.get():
         lines.extend(["  else if (operation.code == 1 && operation.has_payload) begin",
              f'    {svtypes.sv_declaration(codec, "field_wire")};',
+             *('    ' + declaration for declaration in native_declarations),
              "    field_offset = 0;",
              f"    {packer}::unpack(field_wire, operation.payload, field_offset);",
              f'    svx_require_unpacked_all("{field_id}", "field write", "field leaf", field_offset, operation.payload.size());',
