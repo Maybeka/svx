@@ -82,8 +82,15 @@
     string _svx__error; \
     chandle _svx__request; \
     byte unsigned _svx__empty[$]; \
-    this.__svx_reserve_early_receiver(); \
-    _svx__request = (ID == 0) ? REQUEST : null; \
+    if (ID == 0) begin \
+      this.__svx_reserve_early_receiver(); \
+      _svx__request = REQUEST; \
+    end else if (this.__svx_remote_object_id == 0) begin \
+      this.__svx_remote_object_id = ID; \
+      svx_inheritance_registry::register_object(ID, this); \
+    end else begin \
+      _svx__request = REQUEST; \
+    end \
     if (_svx__request == null) \
       _svx__request = svx_payload_from_byte_queue(_svx__empty, "svx-inheritance", "", "application/x-svx-inheritance"); \
     _svx__ok = svx_inheritance_create_python_function({"svx-python-root-init:", CLASS_ID}, this.__svx_remote_object_id, _svx__request, _svx__error); \

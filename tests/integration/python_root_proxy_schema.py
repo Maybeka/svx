@@ -128,14 +128,14 @@ def emit_probe():
     child = manifest.classes[2]
     records.extend(_emit_planned_python_root_sv_projection(manifest, child,
                                                          generated_name="ChildMirror", base_type="Child"))
-    records.extend(_emit_sv_projection_factory(child, "ChildMirror"))
+    records.extend(_emit_sv_projection_factory(child, "ChildMirror", implicit_id=False))
     records.extend(_emit_planned_python_root_sv_projection(manifest, manifest.classes[3],
                                                          generated_name="DerivedProxy", base_type="ChildMirror"))
     records.append('  `include "tests/integration/python_root_grandchild.svh"')
     grandchild = manifest.classes[4]
     records.extend(_emit_planned_python_root_sv_projection(manifest, grandchild,
                                                          generated_name="GrandchildMirror", base_type="Grandchild"))
-    records.extend(_emit_sv_projection_factory(grandchild, "GrandchildMirror"))
+    records.extend(_emit_sv_projection_factory(grandchild, "GrandchildMirror", implicit_id=False))
     records.append("endpackage")
     return "\n".join(records) + "\n"
 

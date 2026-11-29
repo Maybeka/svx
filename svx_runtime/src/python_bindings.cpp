@@ -1046,6 +1046,11 @@ PyModuleDef module = {
 
 } // namespace
 
+void svx::record_inheritance_callback(std::uint64_t elapsed_ns) {
+  ++g_inheritance_callback_count;
+  g_inheritance_callback_nanoseconds += elapsed_ns;
+}
+
 PyMODINIT_FUNC PyInit__svx_native(void) {
   PyObject *m = PyModule_Create(&module);
   if (m == nullptr) {
@@ -1238,10 +1243,9 @@ static int inheritance_call_python(unsigned long long object_id,
     return 0;
   }
 
-  g_inheritance_callback_count++;
-  g_inheritance_callback_nanoseconds += static_cast<std::uint64_t>(
+  svx::record_inheritance_callback(static_cast<std::uint64_t>(
       std::chrono::duration_cast<std::chrono::nanoseconds>(
-          std::chrono::steady_clock::now() - callback_started).count());
+          std::chrono::steady_clock::now() - callback_started).count()));
 
   if (ok != nullptr) {
     *ok = 1;

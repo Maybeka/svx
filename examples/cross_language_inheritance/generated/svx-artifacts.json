@@ -90,15 +90,15 @@
     "svx_support": [
       {
         "path": "../../../sv/svx_accessors.svh",
-        "sha256": "5b91b73dc6f4a50de86400cb36b4aa7c8e090abab000546a9b68d1566e566c43"
+        "sha256": "46cf66ee584ebcff34712bee9d7055fdd8af1aa70f30ace9edfd712e3b7e6bf2"
       },
       {
         "path": "../../../sv/svx_inheritance.sv",
-        "sha256": "49f6bbdfc70664087637437bd55c5d94b2f406b8774e89f40a98b4902d739e41"
+        "sha256": "ec2480d759ca6c4c4e4f8ca1fff0a80e03b04e56f41bb82de8dc533a0046c248"
       },
       {
         "path": "../../../sv/svx_ref_service.sv",
-        "sha256": "d813bc706311c3154bb52f9317150245368aceb736f0ca79fe212cda8d3f25b2"
+        "sha256": "a9e17fd61639cb2f48e971333f574a945f178bf9a2a452cd7efaeb8a7f589fef"
       }
     ]
   },

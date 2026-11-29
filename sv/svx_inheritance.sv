@@ -779,6 +779,9 @@ import "DPI-C" context function chandle svx_ref_step(
 import "DPI-C" context function void svx_ref_close(
   input longint unsigned identity, output bit ok, output string error
 );
+import "DPI-C" context function void _svx__ref_retire(
+  input longint unsigned identity, output bit ok, output string error
+);
 
 import "DPI-C" context svx_ref_step_task = task _svx__ref_step_native(
   input longint unsigned identity, input chandle reply,

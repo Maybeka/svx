@@ -19,4 +19,4 @@ class B(AStub):
 
     @svx.inheritance_method
     def compute(self, value: svtypes.Int) -> svx.Function[svtypes.Int]:
-        return self.extra.value + value
+        return self.extra.value + value.value

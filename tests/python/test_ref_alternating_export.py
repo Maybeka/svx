@@ -38,7 +38,10 @@ def test_nested_ref_cancellation_unwinds_independent_workers_before_legacy_depth
     close = service.split('static function void _svx__close_frames(process scope);', 1)[1].split('endfunction', 1)[0]
     assert 'closing_frames[frames[i]] = 1;' in close
     assert 'for (int i = frames.size() - 1; i >= 0; i--)' in close
-    assert 'svx_ref_close(frames[i], closed_ok, closed_error);' in close
+    assert '_svx__ref_retire(frames[i], closed_ok, closed_error);' in close
+    native = (root/'svx_runtime/src/ref_callbacks.cpp').read_text()
+    retire = native.split('void _svx__ref_retire(', 1)[1].split('}', 1)[0]
+    assert 'close_frame(identity, ok, error, true);' in retire
     assert '_svx__close_frames(owner);' in service
     assert 'for (int i = 0; i < native_frames[owner].size(); i++) closing_frames.delete(native_frames[owner][i]);' in service
     step = invocation.split('task automatic svx_ref_step_task(', 1)[1].split('endtask', 1)[0]

@@ -9864,7 +9864,10 @@ def _create_sv_with_python_root(instance: Any, root_class_id: str, class_id: str
     try:
         created_id = _native.inheritance_create_sv(class_id, payload)
         if not pending.initialized or pending.object_id != created_id:
-            raise SVXInheritanceError("SV target did not initialize the expected Python-root owner")
+            raise SVXInheritanceError(
+                f"SV target did not initialize the expected Python-root owner "
+                f"(target={class_id}, returned={created_id}, owner={pending.object_id}, "
+                f"initialized={pending.initialized})")
         if getattr(instance, "_svx_pending_python_portions", ()):
             raise SVXInheritanceError("SV target did not initialize all Python constructor portions")
         instance._svx_target_constructor_completed = True

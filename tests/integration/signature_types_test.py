@@ -90,6 +90,8 @@ def wrap_existing():
     from svtypes import ExternalStorageError
     from svx import _native
     target = type(_hosted)
+    assert _native.inheritance_get(100001) is None
+    assert _native.inheritance_get(100002) is None
     first = target.__svx_create_from_sv__(100001, 30)
     assert first.count.value == 31
     assert first._svx_remote_object_id == 100001

@@ -156,7 +156,7 @@ class _svx__ref_service_context;
     for (int i = frames.size() - 1; i >= 0; i--) begin
       if (closing_frames.exists(frames[i])) continue;
       closing_frames[frames[i]] = 1;
-      svx_ref_close(frames[i], closed_ok, closed_error);
+      _svx__ref_retire(frames[i], closed_ok, closed_error);
       if (!closed_ok)
         $fatal(2, "SVX Ref frame %0d retirement failed: %s", frames[i], closed_error);
     end
