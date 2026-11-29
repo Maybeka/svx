@@ -4574,6 +4574,21 @@ def _emit_sv_field_dispatch_cases(cls: ForeignClass, field: Field, *, accessors=
     return result
 
 
+def _sv_field_value_replacement(codec, target, *, indent):
+    import svtypes
+
+    if isinstance(codec, svtypes.Queue):
+        element = svtypes.schema_descriptor(codec).schema['element']
+        if (element.get('kind') == 'bits' and element.get('signed')
+                and element.get('width') == 8 and element.get('state_domain') == '2state'
+                and not element.get('shape')):
+            # A concatenation rejects the wire packed-vector queue for a native
+            # byte queue. Clear explicitly so the replacement still uses fresh slots.
+            return [f'{indent}{target}.delete();', f'{indent}{target} = field_wire;']
+        return [f'{indent}{target} = {{field_wire}};']
+    return [f'{indent}{target} = field_wire;']
+
+
 def _emit_sv_value_field_dispatch_cases(cls: ForeignClass, field: Field, *, accessors=None) -> list[str]:
     """Emit root read/set endpoints used only by ``SVXFieldStorage``.
 
@@ -4623,7 +4638,7 @@ def _emit_sv_value_field_dispatch_cases(cls: ForeignClass, field: Field, *, acce
         f"          {packer}::unpack({'field_wire' if struct_value or accessors else 'this.' + field.name}, bytes, field_offset);",
         f'          svx_require_unpacked_all("{field_id}", "field write", "field value", field_offset, bytes.size());',
         *([f'          {accessors[1]}(field_wire);'] if accessors else
-          [f'          this.{field.name} = ' + ('{field_wire};' if isinstance(codec, svtypes.Queue) else 'field_wire;')]
+          _sv_field_value_replacement(codec, 'this.' + field.name, indent='          ')
           if struct_value else []),
         "          bytes.delete();",
         "          ok = 1;",
@@ -5093,8 +5108,7 @@ def _emit_sv_deep_field_access_body(codec: Any, expression: str, field_id: str,
     native_reference = _contains_native_reference(schema)
     read = ['    ' + line for line in _emit_sv_field_value_pack(
         codec, expression, field_id, schema=schema, packer=packer)]
-    replacement = '{field_wire}' if isinstance(codec, Queue) else 'field_wire'
-    write = [f'    {expression} = {replacement};']
+    write = _sv_field_value_replacement(codec, expression, indent='    ')
     native_declarations = []
     if native_reference:
         native_declarations = _reference_schema_typedefs(schema, 'field_native_t', native=True)

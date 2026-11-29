@@ -111,3 +111,11 @@ def test_whole_queue_write_uses_fresh_storage_but_fixed_slots_keep_assignment(co
     assert ('root = {field_wire};' in text) is fresh_queue
     if not fresh_queue:
         assert 'root = field_wire;' in text
+
+
+def test_signed_byte_queue_write_replaces_slots_without_queue_concatenation():
+    codec = svtypes.Queue[svtypes.Bit[8, svtypes.Signed]]()
+    text = '\n'.join(inheritance._emit_sv_deep_field_access(codec, 'root', 'sv://replace/Root.value'))
+    assert 'root = {field_wire};' not in text
+    assert text.index('field_offset, operation.payload.size());') < text.index('root.delete();')
+    assert text.index('root.delete();') < text.index('root = field_wire;')
