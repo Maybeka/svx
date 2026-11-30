@@ -54,30 +54,17 @@ package svx_mirror_sv_example_driver_pkg_BaseDriver;
       chandle response;
       string error;
       byte unsigned bytes[$];
-      longint unsigned _svx__ref_frame;
-      chandle _svx__ref_reply;
       _svx__ref_task_state _svx__ref_state;
       this.__svx_reserve_early_receiver();
       request = svx_payload_from_byte_queue(bytes, "svx-inheritance", "", "application/x-svx-inheritance");
       // Cross the language boundary using this method's canonical ID.
-      _svx__ref_frame = svx_ref_begin(this.__svx_remote_object_id, "sv://example_driver_pkg/BaseDriver#drive", request, 0, ok, error);
-      svx_payload_destroy(request); request = null;
-      if (ok) begin
-        _svx__ref_service_context::_svx__watch_frame(_svx__ref_frame);
-        _svx__ref_state = new();
-        _svx__ref_state.frame = _svx__ref_frame;
+      _svx__ref_state = new();
+      _svx__ref_lease::begin_call(_svx__ref_state, this.__svx_remote_object_id, "sv://example_driver_pkg/BaseDriver#drive", "sv://example_driver_pkg/BaseDriver#drive", request, 0);
+      if (_svx__ref_state.ok) begin
         _svx__ref_task_pump::run(_svx__ref_state);
-        ok = _svx__ref_state.ok; error = _svx__ref_state.error;
-        response = _svx__ref_state.response; _svx__ref_reply = _svx__ref_state.reply;
       end
-      if (!ok) begin : _svx__ref_cleanup
-        bit cleanup_ok;
-        string cleanup_error;
-        svx_ref_close(_svx__ref_frame, cleanup_ok, cleanup_error);
-        if (_svx__ref_reply != null) svx_payload_destroy(_svx__ref_reply);
-      end
-      _svx__ref_service_context::_svx__unwatch_frame(_svx__ref_frame);
-      svx_payload_destroy(request);
+      _svx__ref_lease::finish_call(_svx__ref_state, 0);
+      ok = _svx__ref_state.ok; error = _svx__ref_state.error; response = _svx__ref_state.response;
       if (!ok) begin
         $fatal(2, "SVX inheritance callback sv://example_driver_pkg/BaseDriver#drive failed: %s", error);
       end

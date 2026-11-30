@@ -1,3 +1,4 @@
+from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -18,6 +19,23 @@ def options(include_dirs=()):
 
 def fields(source, parse_options):
     return tuple(item.name for item in scan_sv_sources([source], parse_options=parse_options)['p::C'].fields)
+
+
+def test_default_export_skips_unused_syntax_context(tmp_path, monkeypatch):
+    from svx import source_selection
+    from svx.cli import main
+
+    source = tmp_path / 'source.sv'
+    source.write_text('package p; class C; int value; endclass endpackage', encoding='utf-8')
+    output = tmp_path / 'out'
+
+    def unexpected(*args, **kwargs):
+        pytest.fail('default export has no dependency recording or syntax snapshot')
+
+    monkeypatch.setattr(source_selection, '_syntax_context', unexpected)
+    assert main(['export', '--package', 'p', '--sv-source', str(source), '-I', str(tmp_path),
+                 '--out', str(output)], out=StringIO()) == 0
+    assert (output / 'mirrors.sv').is_file()
 
 
 def test_dependency_capture_supplies_both_fresh_analysis_windows(tmp_path, monkeypatch):

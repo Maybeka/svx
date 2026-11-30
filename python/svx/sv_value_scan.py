@@ -52,6 +52,17 @@ class SourceValues:
         self.class_lookup = None
         self.class_value_entries = {}
         self.generic_value_owners = {}
+        self.lexical_paths = {}
+
+    def _lexical_path(self, actual):
+        if actual in self.lexical_paths:
+            return self.lexical_paths[actual][1]
+        compilation = getattr(getattr(actual, 'parentScope', None), 'compilation', None)
+        if compilation is None:
+            return actual.lexicalPath
+        path = actual.lexicalPath
+        self.lexical_paths[actual] = (compilation, path)
+        return path
 
     def _default_owners(self, symbol):
         return sorted(owner for owner in self.default_class_owners if symbol.startswith(owner + '::'))
@@ -150,6 +161,7 @@ class SourceValues:
                     self.class_value_symbols.setdefault(member.canonicalType, (symbol, None))
         collect(native, prefix)
 
+    @measured('SV class value publication')
     def publish_class_values(self, native, prefix):
         """Expose each selected class's alias of an already materialized value."""
         if ((native, prefix) in self.pending_class_values
@@ -207,10 +219,12 @@ class SourceValues:
                 return symbols[actual], self.current_instance
         known = self.class_value_symbols.get(actual)
         canonical = getattr(actual, 'canonicalType', None)
-        if canonical is not None and canonical.lexicalPath == actual.lexicalPath:
+        path = self._lexical_path(actual)
+        canonical_path = self._lexical_path(canonical) if canonical is not None else None
+        if canonical_path == path:
             known = self.class_value_symbols.get(canonical, known)
-        if known is None and canonical is not None and self.class_lookup is not None and self._generic_value_owner(actual):
-            owner_name, separator, member_name = actual.lexicalPath.rpartition('::')
+        if known is None and canonical is not None and self.class_lookup is not None and self._is_generic_value(actual):
+            owner_name, separator, member_name = path.rpartition('::')
             owner = self.class_lookup(owner_name) if separator else None
             if owner is not None and getattr(owner, 'isClass', False):
                 owner = owner.canonicalType
@@ -218,7 +232,7 @@ class SourceValues:
                 if member is not None and getattr(member, 'canonicalType', None) is not None and member.canonicalType.isMatching(canonical):
                     self.register_class_values(owner, owner_name)
                     known = self.class_value_symbols.get(actual)
-                    if canonical.lexicalPath == actual.lexicalPath:
+                    if canonical_path == path:
                         known = self.class_value_symbols.get(canonical, known)
         if known is not None:
             return known
@@ -229,7 +243,7 @@ class SourceValues:
             while node is not None:
                 kind = str(node.kind).removeprefix('SyntaxKind.')
                 if kind == 'PackageDeclaration':
-                    return actual.lexicalPath, None
+                    return path, None
                 if kind in {'ModuleDeclaration', 'InterfaceDeclaration', 'ProgramDeclaration', 'GenerateBlock'}:
                     raise SVXInheritanceError('instance-owned method/field values need an active owner-bound discovery context; this layout remains unfinished')
                 if kind == 'ClassDeclaration' and node.parameters is not None:
@@ -243,8 +257,8 @@ class SourceValues:
                                          enumerate(parent.compilation.getRoot().compilationUnits))
             index = self.unit_indices.get(parent.compilationUnit) if parent is not None else None
         if index is not None:
-            return '$unit::' + actual.lexicalPath, {'kind': 'compilation_unit', 'index': index}
-        return actual.lexicalPath, None
+            return '$unit::' + path, {'kind': 'compilation_unit', 'index': index}
+        return path, None
 
     def callable(self, actual):
         from .declarations import _source_semantic_type_declaration
@@ -362,7 +376,8 @@ class SourceValues:
             'svtypes': svtypes.type_spec_identity(annotation),
             **({'default_class_owners': self._default_owners(symbol)} if self._default_owners(symbol) else {}),
             'schema': schema, **({'source_scope': scope} if scope is not None else {})}])
-        annotation = self.modules.add(declaration)
+        annotation = self.modules.add(declaration,
+            annotation=annotation if not self.modules.codegen else None)
         self.declarations[declaration.key] = declaration
         return annotation
 
@@ -448,6 +463,13 @@ class SourceValues:
 
         package_imports = source_packages(paths, parse_options=parse_options, compilation_unit=compilation_unit)
         owned = select_package_names(package_imports, packages, recursive)
+        # Exact package-level selectors cannot select class descendants. Their
+        # actual type dependencies still resolve through annotation/class_lookup.
+        exact_values = (frozenset((*types, *constants))
+                        if not owned and not callables and (types or constants)
+                        and all(re.fullmatch(r'[A-Za-z_][A-Za-z0-9_$]*::[A-Za-z_][A-Za-z0-9_$]*', pattern)
+                                and pattern.split('::', 1)[0] in package_imports
+                                for pattern in (*types, *constants)) else None)
         candidate_packages = set(owned)
         for pattern in (*types, *constants, *callables):
             candidate_packages.update(package for package in package_imports
@@ -458,9 +480,12 @@ class SourceValues:
         def typedefs(scope, members):
             for member in members:
                 if member.kind == SyntaxKind.ClassDeclaration:
-                    typedefs(scope + '::' + _token_text(member.name), member.items)
+                    if exact_values is None:
+                        typedefs(scope + '::' + _token_text(member.name), member.items)
                 elif member.kind == SyntaxKind.TypedefDeclaration:
-                    names.append(scope + '::' + _token_text(member.name))
+                    name = scope + '::' + _token_text(member.name)
+                    if exact_values is None or name in exact_values:
+                        names.append(name)
                 elif member.kind == SyntaxKind.ClassPropertyDeclaration:
                     if any(_token_text(qualifier) in {'local', 'protected'} for qualifier in member.qualifiers):
                         continue
@@ -507,7 +532,7 @@ class SourceValues:
                         inherited_types.add(name)
                 elif child is not None:
                     class_members(child, name, owner, inherited or forwarded, (*visiting, native))
-        for package in sorted(candidate_packages):
+        for package in sorted(candidate_packages) if exact_values is None else ():
             native_package = compilation.getPackage(package)
             if native_package is not None:
                 for item in native_package:

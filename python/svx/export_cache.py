@@ -5,6 +5,7 @@ from contextlib import contextmanager
 import hashlib
 from io import StringIO
 import json
+import os
 from pathlib import Path, PurePosixPath
 import platform
 import sys
@@ -21,6 +22,22 @@ def _digest(data):
     return hashlib.sha256(json.dumps(data, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
+def _framework_files(directory):
+    # scandir-backed traversal avoids glob's repeated directory enumeration.
+    # Like rglob, do not descend through directory symlinks; retain file links.
+    paths = []
+    pending = [directory]
+    while pending:
+        with os.scandir(pending.pop()) as entries:
+            for entry in entries:
+                if entry.is_dir(follow_symlinks=False):
+                    pending.append(entry.path)
+                elif Path(entry.name).suffix in {'.py', '.so', '.pyd', '.dll', '.dylib'} and entry.is_file():
+                    paths.append(Path(entry.path))
+    return sorted(paths)
+
+
+@measured('Framework content fingerprint')
 def _framework():
     import svx
     import svtypes
@@ -31,13 +48,13 @@ def _framework():
             if not Path(directory).is_dir():
                 raise OSError(f'framework location is not a fingerprintable directory: {directory}')
             count = len(records)
-            for path in sorted(Path(directory).rglob('*')):
-                if path.suffix in {'.py', '.so', '.pyd', '.dll', '.dylib'} and path.is_file():
-                    records.append((str(path.resolve()), file_digest(path)))
+            for path in _framework_files(directory):
+                records.append((str(path.resolve()), file_digest(path)))
             if len(records) == count:
                 raise OSError(f'framework code fingerprint is unavailable: {directory}')
     from .cli import sv_dir
-    for name in ('svx_accessors.svh', 'svx_inheritance.sv', 'svx_ref_service.sv'):
+    for name in ('svx_accessors.svh', 'svx_inheritance.sv', 'svx_ref_service.sv',
+                 'svx_ref_slots.sv', 'svx_ref_sequences.sv'):
         support = sv_dir() / name
         records.append((str(support.resolve()), file_digest(support)))
     return _digest({'python': sys.version, 'platform': platform.platform(), 'files': records,

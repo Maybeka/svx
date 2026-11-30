@@ -75,16 +75,20 @@ def _syntax_context(paths, options, compilation_unit):
 
 def record_raw_syntax(paths, options, compilation_unit, trees, source_manager, owners):
     recording = _recording.get()
+    if recording is None:
+        return
     context = _syntax_context(paths, options, compilation_unit)
-    if recording is not None and context is not None:
+    if context is not None:
         recording.setdefault('syntax', []).append((context, tuple(trees), source_manager, owners))
 
 
 def record_source_roots(paths, options, compilation_unit, trees, manager):
     """Retain explicit roots before a library loader reparses or adds units."""
     recording = _recording.get()
+    if recording is None:
+        return
     context = _syntax_context(paths, options, compilation_unit)
-    if recording is None or context is None:
+    if context is None:
         return
     expected = {str(Path(path).resolve()) for path in paths}
     buffers = {}
@@ -122,8 +126,10 @@ def borrow_source_copy_syntax(sources, options, compilation_unit):
 
 def borrow_raw_syntax(paths, options, compilation_unit, *, required_manager=None):
     state = _observations.get()
+    if state is None or not state.syntax or _recording.get() is not None:
+        return None
     context = _syntax_context(paths, options, compilation_unit)
-    if state is None or _recording.get() is not None or context is None:
+    if context is None:
         return None
     key, expected = context
     snapshot = state.syntax.get(key)

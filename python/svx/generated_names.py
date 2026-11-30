@@ -13,7 +13,7 @@ def sv_name_scope():
     if _names.get() is not None:
         yield
         return
-    token = _names.set(({}, set(), {}))
+    token = _names.set(({}, set(), {}, {}))
     try:
         yield
     finally:
@@ -26,6 +26,11 @@ def readable(text):
     return 'value_' + name if name[0].isdigit() else name
 
 
+def type_declaration_cache():
+    state = _names.get()
+    return state[3] if state is not None else None
+
+
 def name_for(key, label):
     state = _names.get()
     if state is not None and key in state[0]:
@@ -35,7 +40,7 @@ def name_for(key, label):
     base = '_svx__' + readable(label)[:72].rstrip('_')
     if state is None:
         return base
-    assigned, occupied, suffixes = state
+    assigned, occupied, suffixes, _ = state
     if key not in assigned:
         candidate = base
         index = suffixes.get(base, 2)
@@ -71,7 +76,7 @@ def with_sv_names(function):
         occupied = {item.name for item in manifest.classes}
         occupied.update(member.name for item in manifest.classes
                         for member in (*item.methods, *item.fields))
-        token = _names.set(({}, occupied, {}))
+        token = _names.set(({}, occupied, {}, {}))
         try:
             return function(manifest, *args, **kwargs)
         finally:

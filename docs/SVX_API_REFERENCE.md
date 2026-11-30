@@ -1314,6 +1314,15 @@ This metadata coverage does not generate user ancestor classes or change the
 target list. Request/response record names and return slots remain private ABI;
 applications return ordinary Python values rather than constructing records.
 
+For an unpacked SV struct, a checked Python caller receives a detached field
+mapping, not a variable carrier. For example, `packet = owner.copy_packet()`
+followed by `packet["tag"] = 29` does not modify `owner.packet`. Pass the
+mapping (or a declared struct variable) as an input to an SV method to copy
+its value. A class handle inside the struct retains its object identity.
+In contrast, `owner.packet.tag.value = 29` writes the live SV field. When
+replacing a field containing handles, an invalid object number is an error,
+not a null assignment; validation precedes replacement of that field.
+
 Raw payload APIs are untyped integration facilities. They do not define the
 wire contract of typed channels, inheritance calls, or hierarchical access.
 
@@ -1344,11 +1353,13 @@ private classes inherit their private classification.
 | Private | Object registries | `svx_object_id_allocator`, `svx_external_handle_registry`, `svx_inheritance_registry` |
 | Private | Typed class reference adapters | `svx_class_reference`, `svx_class_reference_endpoint` |
 | Private | Callback execution isolation | `svx_callback_contexts`, `svx_inheritance_context_id`, `_svx__python_callback_depth` |
-| Private | Ref callback frames and invocation supervision | `svx_ref_begin`, `svx_ref_step`, `svx_ref_step_task`, `svx_ref_close`, `_svx__projected_target`, `_svx__delay_arguments`, `_svx__task_failure`, `_svx__mailbox_arguments`, `_svx__mailbox_commit`, `_svx__mailbox_call`, `_svx__group_arguments`, `_svx__wait_members`, `_svx__invocation`, `_svx__ref_cancel_call`, `_svx__export_invocation`, `_svx__run_export`, `_svx__runtime_start_ready`, `_svx__runtime_start_error` |
+| Private | Ref callback frames and invocation supervision | `svx_ref_begin`, `svx_ref_step`, `svx_ref_step_task`, `svx_ref_close`, `_svx__ref_retire`, `_svx__projected_target`, `_svx__delay_arguments`, `_svx__task_failure`, `_svx__mailbox_arguments`, `_svx__mailbox_commit`, `_svx__mailbox_call`, `_svx__group_arguments`, `_svx__wait_members`, `_svx__invocation`, `_svx__ref_cancel_call`, `_svx__export_invocation`, `_svx__run_export`, `_svx__runtime_start_ready`, `_svx__runtime_start_error` |
 | Private | Staged construction context | `svx_construction_frame`, `svx_construction_context`, `svx_constructor_ids`, `svx_constructor_cache`, `svx_constructor_cache_registry` |
 | Private | Field envelopes | `svx_field_operation`, `svx_field_take_u32`, `svx_field_take_bytes`, `svx_field_operation_unpack` |
-| Private | Ref task services | `_svx__ref_service_request`, `_svx__ref_service_context`, `_svx__ref_service_endpoint`, `_svx__ref_service_leases`, `_svx__ref_task_state`, `_svx__ref_field_owner`, `_svx__ref_task_pump` |
+| Private | Ref services | `_svx__ref_service_request`, `_svx__ref_service_context`, `_svx__ref_service_endpoint`, `_svx__ref_service_leases`, `_svx__ref_task_state`, `_svx__ref_function_state`, `_svx__ref_session`, `_svx__ref_function`, `_svx__ref_lease`, `_svx__ref_scalar`, `_svx__ref_field_owner`, `_svx__ref_task_pump` |
 | Private | Native Ref actual storage | `_svx__ref_slot`, `_svx__typed_ref_slot`, `_svx__ref_slot_factory`, `_svx__typed_ref_factory`, `_svx__ref_slot_store`, `_svx__ref_slot_service` |
+| Private | Single-Ref binding | `_svx__ref_single_slots`, `_svx__ref_single_function`, `_svx__ref_single_task`, `_svx__const_ref_single_function`, `_svx__const_ref_single_task`, `_svx__ref_single_factory` |
+| Private | Primitive sequence Ref operations | `_svx__ref_sequence`, `_svx__ref_queue_storage`, `_svx__ref_array_storage` |
 | Private | Typed native Ref invocation | `_svx__ref_value_call`, `_svx__const_ref_value_call`, `_svx__ref_native_call`, `_svx__ref_native_factory`, `_svx__ref_native_calls`, `_svx__ref_path_bytes`, `_svx__ref_lookup_receiver`, `_svx__ref_decode_call`, `_svx__ref_invoke_lease` |
 | Private | Object dispatch and lifecycle | `svx_create_object`, `svx_create_object_function`, `svx_invoke_object`, `svx_invoke_object_function`, `svx_invoke_static`, `svx_invoke_static_function`, `svx_release_object`, `svx_release_object_function`, `svx_publish_object`, `svx_require_published_object` |
 | Private | Inheritance DPI imports | `svx_inheritance_call_python`, `svx_inheritance_call_python_function`, `svx_inheritance_shutdown`, `svx_inheritance_release_python`, `svx_inheritance_release_python_function`, `svx_inheritance_create_python`, `svx_inheritance_create_python_function` |

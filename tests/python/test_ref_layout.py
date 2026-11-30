@@ -6,10 +6,64 @@ import svtypes
 
 from svx.cli import main
 from svx.errors import SVXInheritanceError
-from svx.ref_layout import declared_ref_layout, validate_ref_layout
+from svx.ref_layout import declared_ref_layout, validate_ref_layout, has_moving_elements
 from svx.declarations import _svtypes_binding
 from svx.inheritance import _parse_parameter, _emit_sv_ref_native_acquisition, _contract_data, _emit_sv_outbound_method
 from svx.declarations import manifest_from_declarations
+
+
+@pytest.mark.parametrize('annotation', [svtypes.Int, svtypes.Bit[65], svtypes.Logic[8],
+    svtypes.Real, svtypes.ShortReal, svtypes.String, svtypes.RemoteRef['sv://types/Item']])
+def test_atomic_ref_shape_does_not_build_field_schemas(annotation, monkeypatch):
+    codec = svtypes.materialize_type_spec(annotation, location='test')
+
+    def unnecessary(*args, **kwargs):
+        raise AssertionError('atomic native values have no container subslots')
+
+    monkeypatch.setattr(svtypes, 'FieldDescriptor', unnecessary)
+    assert not has_moving_elements(codec)
+    layout = declared_ref_layout(codec, where='Driver.work.value')
+    assert validate_ref_layout(layout, codec, where='Driver.work.value') == layout
+    with pytest.raises(SVXInheritanceError, match='only struct values declare native members'):
+        validate_ref_layout(dict(layout, members={}), codec, where='Driver.work.value')
+
+
+def test_enum_ref_shape_does_not_build_field_schema(monkeypatch):
+    class State(svtypes.Enum):
+        IDLE = 0
+        BUSY = 1
+
+    codec = State()
+    monkeypatch.setattr(svtypes, 'FieldDescriptor', lambda *args, **kwargs: pytest.fail('enum schema traversal'))
+    assert not has_moving_elements(codec)
+
+
+def test_ref_shape_keeps_nested_container_recursion_and_handle_boundary():
+    class Fixed(svtypes.SvStruct):
+        values = svtypes.Array[svtypes.Int, 2]()
+
+    class Moving(svtypes.SvStruct):
+        values = svtypes.Array[svtypes.Queue[svtypes.Int], 2]()
+
+    assert not has_moving_elements(Fixed())
+    assert has_moving_elements(Moving())
+    assert has_moving_elements(svtypes.DynArray[svtypes.Int]())
+    assert has_moving_elements(svtypes.AssocArray[svtypes.String, svtypes.Int]())
+    assert not has_moving_elements(svtypes.Array[svtypes.RemoteRef['sv://types/Item'], 2]())
+
+
+def test_unknown_ref_codec_still_uses_descriptor_fallback(monkeypatch):
+    from types import SimpleNamespace
+    codec = object()
+    visited = []
+
+    def describe(value):
+        visited.append(value)
+        return SimpleNamespace(schema_descriptor=SimpleNamespace(schema={'kind': 'struct', 'fields': []}))
+
+    monkeypatch.setattr(svtypes, 'FieldDescriptor', describe)
+    assert not has_moving_elements(codec)
+    assert visited == [codec]
 
 
 @pytest.mark.parametrize('annotation,native,child', [
@@ -361,6 +415,32 @@ def test_discovered_method_capability_matches_emitted_dispatcher(tmp_path, timin
         assert 'function void _svx__hold_visit_values_item(' in text
         assert 'function void _svx__function_pump_visit(' in text
         assert '      fork' not in text and '_svx__transfer_consumer(' not in text
+
+
+def test_contract_reuses_prepared_types_without_changing_directions(monkeypatch):
+    import svx.inheritance as inheritance
+
+    binding = _svtypes_binding(svtypes.Int, where='test')
+    parameters = (
+        _parse_parameter({'name': 'count', 'direction': 'inout', 'type': binding}, 'Driver.visit.count'),
+        _parse_parameter({'name': 'slot', 'direction': 'ref', 'type': binding,
+                          'ref_layout': {'sv': 'int'}}, 'Driver.visit.slot'),
+    )
+    method = inheritance.Method('sv://Driver#visit', 'visit', parameters, None, None, 'function',
+                                True, False, False)
+    prepare = inheritance.TypeBinding.runtime_spec
+    prepared = []
+
+    def track(value):
+        prepared.append(value)
+        return prepare(value)
+
+    monkeypatch.setattr(inheritance.TypeBinding, 'runtime_spec', track)
+    monkeypatch.setattr(inheritance, '_codec_from_spec', lambda *_: pytest.fail('scalar codec reconstruction'))
+    contract = _contract_data(method)
+    assert [id(value) for value in prepared] == [id(parameter.type_binding) for parameter in parameters]
+    assert contract['request'] == contract['response'] == (('count', prepare(parameters[0].type_binding)),)
+    assert 'ref_function_borrows' not in contract
 
 
 def test_missing_layout_keeps_legacy_contract_and_dispatcher_consistent():

@@ -39,5 +39,6 @@ PyObject *python_channel_payload(void *payload);
 std::string handle_python_exception(const char *source, bool apply_policy = true);
 void set_exception_policy(const char *policy);
 bool fatal_policy_enabled();
+void record_inheritance_callback(std::uint64_t elapsed_ns);
 
 } // namespace svx

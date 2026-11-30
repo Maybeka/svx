@@ -21,7 +21,10 @@ def test_field_kernel_keeps_index_paths_and_binds_original_variable_by_ref():
     assert 'this._svx__core_field_values(method_id, bytes, ok, response, error);' in '\n'.join(dispatch)
 
 
-def test_default_field_binding_uses_original_member_without_type_reference():
+def test_default_field_binding_uses_original_member_without_type_reference(monkeypatch):
+    def forbidden():
+        pytest.fail('default field generation must not parse unused relocation AST')
+    monkeypatch.setattr('svx.sv_scan._pyslang', forbidden)
     cases = ['        "field@read": begin', '          this.values[0] = 7;', '        end']
     core, _ = field_kernel(SimpleNamespace(name='values'), cases, '_svx__core_field_values')
     text = '\n'.join(core)
@@ -30,7 +33,7 @@ def test_default_field_binding_uses_original_member_without_type_reference():
 
 
 def test_field_kernel_rejects_hidden_owner_dependencies():
-    with pytest.raises(SVXInheritanceError, match='unexpectedly accesses owner member other'):
+    with type_reference_mode(True), pytest.raises(SVXInheritanceError, match='unexpectedly accesses owner member other'):
         field_kernel(SimpleNamespace(name='values'),
                      ['        "field@read": begin', '          this.other = 7;', '        end'],
                      '_svx__core_field_values')

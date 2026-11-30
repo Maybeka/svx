@@ -114,10 +114,32 @@ def native_path_binding(method, parameter):
     return bind
 
 
-def fixed_member_actuals(method):
+def fixed_member_actuals(method, *, include_fields=True, cache=None):
     """Describe fixed subslot shapes, without expanding array elements."""
     import svtypes
     from .inheritance import _codec_from_spec
+    from .ref_generation import route_cache
+
+    refs = _ref_parameters(method)
+    fields = method.ref_native_fields if include_fields else ()
+    shared = cache if cache is not None else route_cache('fixed_members')
+    identity_key = (('identity', id(method.parameters), id(fields))
+                if isinstance(method.parameters, tuple) and isinstance(fields, tuple) else None)
+    if shared is not None and identity_key is not None:
+        previous = shared.get(identity_key)
+        if previous is not None:
+            return previous[2]
+    key = ('method', refs, fields)
+    if shared is not None:
+        try:
+            previous = shared.get(key)
+        except TypeError:
+            shared = None
+        else:
+            if previous is not None:
+                if identity_key is not None:
+                    shared[identity_key] = (method.parameters, fields, previous)
+                return previous
 
     result = []
 
@@ -125,6 +147,11 @@ def fixed_member_actuals(method):
         layout = json.loads(layout_json) if layout_json else {}
         if not layout.get('members') and not layout.get('element'):
             return
+        variable = ('variable', kind, identity, binding, layout_json, expression, direction, handle)
+        if shared is not None and variable in shared:
+            result.extend(shared[variable])
+            return
+        start = len(result)
         codec = _codec_from_spec(binding.runtime_spec())
 
         def members(value, node, path, native, bounds=()):
@@ -154,44 +181,71 @@ def fixed_member_actuals(method):
                 members(child, child_node, child_path, child_expression, child_bounds)
 
         members(codec, layout, (), expression)
+        if shared is not None:
+            shared[variable] = tuple(result[start:])
 
-    refs = tuple(p for p in method.parameters if p.direction in {'ref', 'const ref'})
     for index, parameter in enumerate(refs):
         visit('root', parameter.name, parameter.type_binding, parameter.ref_layout_json,
               f'_svx__root_{index}', parameter.direction, parameter.handle)
-    for identity, field in method.ref_native_fields:
+    for identity, field in fields:
         visit('field', identity, field.type_binding, field.ref_layout_json, 'this.' + field.name, 'ref', field.handle)
-    return tuple(result)
+    result = tuple(result)
+    if shared is not None:
+        shared[key] = result
+        if identity_key is not None:
+            shared[identity_key] = (method.parameters, fields, result)
+    return result
 
 
-def bind_native_methods(methods, *, targets=None):
+def bind_native_methods(methods, *, targets=None, member_facts=None):
     candidates = tuple(replace(method, ref_native_methods=(), ref_native_candidates=())
                        for method in (methods if targets is None else targets)
                        if _has_source_formals(method) and has_typed_target(method))
+    candidate_refs = tuple((target, tuple(p for p in target.parameters
+                                        if p.direction in {'ref', 'const ref'}))
+                           for target in candidates)
     children_by_source = {}
+    member_facts = {} if member_facts is None else member_facts
 
-    def can_bind(source, target):
+    def can_bind(source, by_type, target, refs):
         if source.timing == 'function' and target.timing == 'task':
             return False
-        roots = tuple(p for p in source.parameters if p.direction in {'ref', 'const ref'})
-        fields = tuple(field for _, field in source.ref_native_fields)
-        if source.canonical_id not in children_by_source:
-            children_by_source[source.canonical_id] = tuple(actual for _, _, actual in fixed_member_actuals(source))
-        children = children_by_source[source.canonical_id]
+        for parameter in refs:
+            actuals = by_type.get(parameter.type_binding.unified_type_name, ())
+            if any(_same_native_type(parameter.type_binding, binding) and parameter.handle == handle
+                   and (writable or parameter.direction == 'const ref')
+                   for binding, handle, writable in actuals):
+                return True
+        children = children_by_source.get(source.canonical_id)
+        if children is None:
+            children = {}
+            for _, _, actual in fixed_member_actuals(source, cache=member_facts):
+                children.setdefault(actual.unified_type_name, []).append(actual)
+            children_by_source[source.canonical_id] = children
         return any(
-            any(_same_native_type(p.type_binding, actual.type_binding) and p.handle == actual.handle
-                and not (actual.direction == 'const ref' and p.direction == 'ref')
-                for actual in roots)
-            or any(_same_native_type(p.type_binding, field.type_binding) and p.handle == field.handle for field in fields)
-            or any(_same_native_type(p.type_binding, child) and _same_handle(p.handle, child.handle)
-                   and not (child.direction == 'const ref' and p.direction == 'ref') for child in children)
-            for p in target.parameters if p.direction in {'ref', 'const ref'})
+            any(_same_native_type(p.type_binding, child) and _same_handle(p.handle, child.handle)
+                   and not (child.direction == 'const ref' and p.direction == 'ref')
+                for child in children.get(p.type_binding.unified_type_name, ()))
+            for p in refs)
 
-    return tuple(replace(source, ref_native_candidates=candidates, ref_native_methods=tuple(
-        target for target in candidates if (target.canonical_id != source.canonical_id or not has_native_self(source))
-        and can_bind(source, target))) if _has_source_formals(source) else
-        replace(source, ref_native_candidates=candidates) if source.timing == 'function' else source
-        for source in methods)
+    def bind(source):
+        roots = tuple(p for p in source.parameters if p.direction in {'ref', 'const ref'})
+        if not roots:
+            return replace(source, ref_native_candidates=candidates) if source.timing == 'function' else source
+        # Names only prefilter; can_bind retains native, encoding and endpoint checks.
+        by_type = {}
+        for parameter in roots:
+            by_type.setdefault(parameter.type_binding.unified_type_name, []).append(
+                (parameter.type_binding, parameter.handle, parameter.direction != 'const ref'))
+        for _, field in source.ref_native_fields:
+            by_type.setdefault(field.type_binding.unified_type_name, []).append(
+                (field.type_binding, field.handle, True))
+        return replace(source, ref_native_candidates=candidates, ref_native_methods=tuple(
+            target for target, refs in candidate_refs
+            if (target.canonical_id != source.canonical_id or not has_native_self(source))
+            and can_bind(source, by_type, target, refs)))
+
+    return tuple(bind(source) for source in methods)
 
 
 def bind_callback_fields(methods, portions):
@@ -199,13 +253,14 @@ def bind_callback_fields(methods, portions):
     fields = {field.name: (owner.canonical_id + '.' + field.name, field)
               for owner in portions for field in owner.fields}
     result = []
+    member_facts = {}
     for method in methods:
         if not _has_source_formals(method):
             result.append(method)
             continue
         contextual = replace(method, ref_native_fields=() if method.is_static else tuple(fields.values()))
         targets = method.ref_native_candidates or (method, *method.ref_native_methods)
-        result.extend(bind_native_methods((contextual,), targets=targets))
+        result.extend(bind_native_methods((contextual,), targets=targets, member_facts=member_facts))
     return tuple(result)
 
 
@@ -246,13 +301,208 @@ def bind_lineage_methods(manifest, contexts):
         for target in manifest.classes))
 
 
+def _ref_parameters(method):
+    from .ref_generation import route_cache
+    shared = route_cache('parameters') if isinstance(method.parameters, tuple) else None
+    if shared is not None:
+        previous = shared.get(id(method.parameters))
+        if previous is not None:
+            return previous[1]
+    result = tuple(p for p in method.parameters if p.direction in {'ref', 'const ref'})
+    if shared is not None:
+        shared[id(method.parameters)] = (method.parameters, result)
+    return result
+
+
+def root_formal_indices(method, target=None):
+    """Keep direct/fixed source actuals; moving captures use separate lease routes."""
+    callee = target or method
+    roots = _ref_parameters(method)
+    if callee.ref_receiver_id is None:
+        return tuple(range(len(roots)))
+    refs = _ref_parameters(callee)
+    if roots == refs:
+        return tuple(range(len(roots)))
+    from .ref_generation import route_cache
+    shared = route_cache('root_formals')
+    identity_key = ('identity', id(roots), id(refs))
+    if shared is not None:
+        previous = shared.get(identity_key)
+        if previous is not None:
+            return previous[2]
+    key = (roots, refs)
+    if shared is not None:
+        source_prototype = _root_source_prototype(roots)
+        target_prototype = _root_source_prototype(refs)
+        if source_prototype is not None and target_prototype is not None:
+            key = source_prototype, target_prototype
+        try:
+            previous = shared.get(key)
+        except TypeError:
+            shared = None
+        else:
+            if previous is not None:
+                shared[identity_key] = (roots, refs, previous)
+                return previous
+    members = fixed_member_actuals(method, include_fields=False)
+    retained = []
+    for index, root in enumerate(roots):
+        if any(_same_native_type(root.type_binding, parameter.type_binding)
+               and root.handle == parameter.handle
+               and not (root.direction == 'const ref' and parameter.direction == 'ref')
+               for parameter in refs) or any(
+            identity == root.name and _same_native_type(member, parameter.type_binding)
+            and _same_handle(member.handle, parameter.handle)
+            and not (member.direction == 'const ref' and parameter.direction == 'ref')
+            for (_, identity, _), _, member in members for parameter in refs):
+            retained.append(index)
+    result = tuple(retained)
+    if shared is not None:
+        shared[key] = result
+        shared[identity_key] = (roots, refs, result)
+    return result
+
+
+def _root_source_prototype(roots):
+    from .ref_generation import route_cache
+    if route_cache('root_name_variance') is False:
+        return None
+    from .ref_generation import _closed_function_signature
+
+    cache = route_cache('root_prototypes')
+    previous = cache.get(id(roots)) if cache is not None else None
+    if previous is not None:
+        return previous[1]
+    closed = _closed_function_signature(tuple(
+        parameter.handle.sv_type if parameter.handle else parameter.type_binding.sv
+        for parameter in roots))
+    result = tuple(replace(parameter, name='') for parameter in roots) if closed else None
+    if cache is not None:
+        cache[id(roots)] = roots, result
+    return result
+
+
+def _root_source_geometry(roots, geometry):
+    if not geometry:
+        return geometry
+    from .ref_generation import route_cache
+
+    cache = route_cache('root_geometry')
+    key = id(roots), id(geometry)
+    previous = cache.get(key) if cache is not None else None
+    if previous is not None:
+        return previous[2]
+    indices = {parameter.name: index for index, parameter in enumerate(roots)}
+    result = tuple(((kind, indices[name] if kind == 'root' else name, path), expression, native)
+                   for (kind, name, path), expression, native in geometry)
+    if cache is not None:
+        cache[key] = roots, geometry, result
+    return result
+
+
+@dataclass(frozen=True, eq=False)
+class _RootSignatureGroup:
+    members: tuple
+    identity: tuple
+    identity_hash: int
+    indices: dict
+
+    def __hash__(self):
+        return self.identity_hash
+
+    def __eq__(self, other):
+        return (self is other or isinstance(other, _RootSignatureGroup)
+                and self.identity_hash == other.identity_hash and self.identity == other.identity)
+
+
+def prepare_root_signatures(targets):
+    """Share typed selection, not receiver ownership or native method bodies."""
+    from .ref_generation import route_cache
+    groups = route_cache('root_signature_groups')
+    if groups is None:
+        return
+    groups.clear()
+    targets = tuple(targets)
+    if len(targets) < 2:
+        return
+    from .ref_generation import _closed_function_signature
+    profiles = {}
+    for target in targets:
+        if target.ref_receiver_id is None or target.is_static:
+            continue
+        refs = _ref_parameters(target)
+        native = receiver_types(target)
+        if not refs or not _closed_function_signature(native):
+            continue
+        key = target.timing, tuple(replace(parameter, name='') for parameter in refs), native
+        try:
+            profiles.setdefault(key, {})[target.canonical_id] = target
+        except TypeError:
+            continue
+    for signature, members in profiles.items():
+        if len(members) > 1:
+            identity = signature, tuple((target.canonical_id, target.ref_receiver_id) for target in members.values())
+            group = _RootSignatureGroup(tuple(members.values()), identity, hash(identity),
+                                        {identity: index for index, identity in enumerate(members)})
+            for target in group.members:
+                groups[target.canonical_id] = group
+
+
+def _root_signature_group(target):
+    from .ref_generation import route_cache
+    groups = route_cache('root_signature_groups')
+    return groups.get(target.canonical_id) if groups is not None and target.ref_receiver_id is not None else None
+
+
 def root_call_name(method, target=None):
+    callee = target or method
+    group = _root_signature_group(callee)
+    shared = key = memo = identity = None
+    if callee.ref_receiver_id is not None:
+        from .ref_generation import route_cache
+        shared = route_cache('roots')
+        if shared is not None:
+            if (isinstance(method.parameters, tuple) and isinstance(method.ref_native_fields, tuple)
+                    and isinstance(callee.parameters, tuple) and isinstance(callee.ref_native_fields, tuple)):
+                memo = route_cache('root_names')
+                identity = (id(method), id(callee), target is None)
+                previous = memo.get(identity)
+                if previous is not None:
+                    return previous[2]
+            source_roots = _ref_parameters(method)
+            prototype = _root_source_prototype(source_roots)
+            roots = tuple((index, (source_roots if prototype is None else prototype)[index])
+                          for index in root_formal_indices(method, target))
+            geometry = fixed_member_actuals(method) if len(roots) != len(source_roots) else ()
+            if prototype is not None:
+                geometry = _root_source_geometry(source_roots, geometry)
+            # Typed routes call the receiver interface, not a native class qualifier.
+            key = (roots, len(source_roots), method.ref_native_fields, geometry,
+                   method.is_static, receiver_capability(method),
+                   ((group, callee.timing)
+                    if group else (callee.canonical_id, callee.ref_receiver_id,
+                                   callee.timing, _ref_parameters(callee))))
+            try:
+                previous = shared.get(key)
+            except TypeError:
+                shared = None  # Legacy custom factory arguments need not be hashable.
+            else:
+                if previous is not None:
+                    if memo is not None:
+                        memo[identity] = (method, callee, previous)
+                    return previous
     if target is None:
-        return f'_svx__root_invoke_{len(method.name)}_{method.name}'
-    index = next((index for index, item in enumerate(method.ref_native_methods)
-                  if item.canonical_id == target.canonical_id), 0)
-    return (f'_svx__root_route_{len(method.name)}_{method.name}_{index}_'
-            f'{len(target.name)}_{target.name}')
+        name = f'_svx__root_invoke_{len(method.name)}_{method.name}'
+    else:
+        index = next((index for index, item in enumerate(method.ref_native_methods)
+                      if item.canonical_id == target.canonical_id), 0)
+        name = (f'_svx__root_route_{len(method.name)}_{method.name}_{index}_'
+                f'{len(target.name)}_{target.name}')
+    if shared is not None:
+        shared[key] = name
+        if memo is not None:
+            memo[identity] = (method, callee, name)
+    return name
 
 
 def bind_receiver_ids(manifest):
@@ -297,13 +547,101 @@ def bind_receiver_ids(manifest):
     captures = {identity: f'_svx__ref_capture_{callbacks[identity].name}_{index}'
                 for index, identity in enumerate(sorted(callbacks))}
 
+    native_bindings, target_bindings, target_sequences = {}, {}, {}
+
+    def bind_target(target):
+        previous = target_bindings.get(id(target))
+        if previous is None:
+            previous = target, replace(target, ref_receiver_id=identities.get(target.canonical_id))
+            target_bindings[id(target)] = previous
+        return previous[1]
+
+    def bind_targets(targets):
+        if not isinstance(targets, tuple):
+            return tuple(bind_target(target) for target in targets)
+        previous = target_sequences.get(id(targets))
+        if previous is None:
+            previous = targets, tuple(bind_target(target) for target in targets)
+            target_sequences[id(targets)] = previous
+        return previous[1]
+
+    def bind_native(method):
+        previous = native_bindings.get(id(method))
+        if previous is None:
+            bound = replace(method, ref_receiver_id=identities.get(method.canonical_id),
+                            ref_capture_id=captures.get(method.canonical_id),
+                            ref_native_methods=bind_targets(method.ref_native_methods),
+                            ref_native_candidates=bind_targets(method.ref_native_candidates))
+            previous = method, bound
+            native_bindings[id(method)] = previous
+        return previous[1]
+
+    groups = {}
+    target_profiles, target_profile_ids, target_set_profiles = {}, {}, {}
+
+    def target_profile(target):
+        previous = target_profile_ids.get(id(target))
+        if previous is None:
+            facts = (target.canonical_id, target.ref_receiver_id, target.timing,
+                     target.is_static, target.parameters, target.return_type,
+                     target.return_handle, target.pure_virtual)
+            previous = target, target_profiles.setdefault(facts, len(target_profiles))
+            target_profile_ids[id(target)] = previous
+        return previous[1]
+
+    def target_set_profile(targets):
+        previous = target_set_profiles.get(id(targets))
+        if previous is None:
+            previous = targets, frozenset(target_profile(target) for target in targets)
+            target_set_profiles[id(targets)] = previous
+        return previous[1]
+
+    for identity in sorted(functions):
+        method = bind_native(functions[identity])
+        has_roots = _has_source_formals(method)
+        if method.timing != 'function':
+            continue
+        if has_roots:
+            if not receiver_capability(method):
+                continue
+            targets = ((method,) if has_native_self(method) else ()) + method.ref_native_methods
+        else:
+            if method.ref_capture_id is None:
+                continue
+            # Field-only callbacks have no original actuals or native self route.
+            # Their ordinary arguments remain in each public callback entry.
+            targets = ()
+        if any(target.ref_receiver_id is None for target in targets):
+            continue
+        try:
+            facts = frozenset(target_profile(target) for target in targets)
+            held_targets = method.ref_native_candidates or (method, *method.ref_native_methods)
+            if not has_roots:
+                held_targets = tuple(target for target in held_targets
+                                     if _has_source_formals(target) and target.timing == 'function')
+            held_facts = target_set_profile(held_targets)
+            key = (_ref_parameters(method), method.ref_native_fields, method.is_static,
+                   has_roots and has_native_self(method), facts, held_facts)
+            groups.setdefault(key, []).append(identity)
+        except TypeError:
+            continue  # Custom unhashable declarations retain their existing independent controller.
+    controllers = {}
+    families = {}
+    for members in groups.values():
+        if len(members) > 1:
+            members = tuple(members)
+            if all(identity in captures for identity in members):
+                profile = captures[members[0]] + '_controller'
+                controllers.update((identity, (profile, members)) for identity in members)
+            else:
+                profile = 'function-family:' + members[0]
+            families.update((identity, profile) for identity in members)
+
     def bind(method):
-        return replace(method, ref_receiver_id=identities.get(method.canonical_id),
-                       ref_capture_id=captures.get(method.canonical_id),
-                       ref_native_methods=tuple(replace(target, ref_receiver_id=identities.get(target.canonical_id))
-                                                for target in method.ref_native_methods),
-                       ref_native_candidates=tuple(replace(target, ref_receiver_id=identities.get(target.canonical_id))
-                                                   for target in method.ref_native_candidates))
+        bound = bind_native(method)
+        profile, members = controllers.get(method.canonical_id, (None, ()))
+        return replace(bound, ref_controller_id=profile, ref_controller_sources=members,
+                       ref_function_family=families.get(method.canonical_id))
 
     targets = tuple(replace(methods[identity], ref_receiver_id=identities[identity],
                             ref_native_methods=(), ref_native_candidates=()) for identity in sorted(methods))
@@ -333,21 +671,46 @@ def receiver_type(method):
 
 
 def receiver_capability(method):
+    from .ref_generation import route_cache
+    shared = route_cache('receivers')
+    if shared is not None:
+        previous = shared.get(id(method))
+        if previous is not None:
+            return previous[1]
     targets = ((method,) if has_native_self(method) else ()) + method.ref_native_methods
-    return bool(targets) and all(target.is_static or target.ref_receiver_id is not None for target in targets)
+    result = bool(targets) and all(target.is_static or target.ref_receiver_id is not None for target in targets)
+    if shared is not None:
+        shared[id(method)] = (method, result)
+    return result
 
 
 def emit_receiver_interfaces(manifest):
     from .inheritance import _all_manifest_classes, _transport_owners
-    from .ref_fields import emit_interface
-    methods = {method.ref_receiver_id: method for owner in _transport_owners(manifest)
+    from .ref_fields import emit_interface, prepare_interfaces, interface_identity
+    owners = tuple(_transport_owners(manifest))
+    methods = {method.ref_receiver_id: method for owner in owners
                for method in owner.methods if method.ref_receiver_id is not None}
     from .ref_field_roots import emit_interfaces
     sources = {source.ref_capture_id: source for owner in _all_manifest_classes(manifest)
                for source in owner.ref_callback_sources}
     lines = emit_interfaces(sources.values())
+    if methods:
+        from .ref_leases import emit_binding_templates
+        lines.extend(emit_binding_templates(methods.values()))
+    else:
+        from .generated_names import type_declaration_cache
+        cache = type_declaration_cache()
+        if cache is not None:
+            cache['ref_binding_templates'] = {}
+            cache['ref_preparation_templates'] = {}
+            cache['ref_local_bindings'] = set()
+    prepare_interfaces(methods.values(), owners=owners)
+    field_interfaces = set()
     for identity, method in sorted(methods.items()):
-        lines.extend(emit_interface(method))
+        field_identity = interface_identity(method)
+        if field_identity not in field_interfaces:
+            lines.extend(emit_interface(method))
+            field_interfaces.add(field_identity)
         refs = tuple(p for p in method.parameters if p.direction in {'ref', 'const ref'})
         parameters = ', '.join(f'type T{i} = int' for i in range(len(refs)))
         actuals = ', '.join(f'{p.direction} T{i} _svx__argument_{i}' for i, p in enumerate(refs))
@@ -359,11 +722,82 @@ def emit_receiver_interfaces(manifest):
     return lines
 
 
+def _root_route_targets(method):
+    own = (('_svx__invoke', None),) if _has_source_formals(method) and has_native_self(method) else ()
+    return (*own, *(('_svx__invoke:' + target.canonical_id, target)
+                   for target in method.ref_native_methods))
+
+
+def root_slots(method):
+    return tuple(route for route, _ in _root_route_targets(method))
+
+
 def root_routes(method):
-    own = (('_svx__invoke', root_call_name(method)),) if _has_source_formals(method) and has_native_self(method) else ()
-    return (*own, *(
-        ('_svx__invoke:' + target.canonical_id, root_call_name(method, target))
-        for target in method.ref_native_methods))
+    return tuple((route, root_call_name(method, target)) for route, target in _root_route_targets(method))
+
+
+def root_calls(method, arguments):
+    result = []
+    for route, target in _root_route_targets(method):
+        group = _root_signature_group(target or method)
+        actuals = tuple(arguments[index] for index in root_formal_indices(method, target))
+        if group:
+            actuals += (str(group.indices[(target or method).canonical_id]),)
+        result.append((route, root_call_name(method, target), actuals))
+    return tuple(result)
+
+
+def _root_signature_metadata(group):
+    from .generated_names import name_for
+    from .ref_generation import route_cache
+
+    cache = route_cache('root_signature_metadata')
+    previous = cache.get(group)
+    if previous is not None:
+        return [], *previous
+    name = name_for(('root_signature_metadata', group), lambda: 'root_signature_' + group.members[0].name)
+    count = len(group.members)
+    lines = [f'    localparam string {name}[{count}] = \'{{' + ', '.join(
+        json.dumps(member.canonical_id) for member in group.members) + '};']
+    arguments = {}
+    for depth in range(len(_ref_parameters(group.members[0]))):
+        names = tuple(_ref_parameters(member)[depth].name for member in group.members)
+        if len(set(names)) == 1:
+            arguments[depth] = json.dumps(names[0])
+        else:
+            table = name + f'_arg{depth}'
+            lines.append(f'    localparam string {table}[{count}] = \'{{' + ', '.join(map(json.dumps, names)) + '};')
+            arguments[depth] = table + '[_svx__target_index]'
+    context = name + '[_svx__target_index]'
+    cache[group] = context, arguments
+    return lines, context, arguments
+
+
+def _root_receiver_body(callee, arguments):
+    from .ref_fields import interface_type as field_interface, binder_name
+
+    identity = json.dumps(callee.canonical_id)
+    return [f'      {receiver_type(callee)} _svx__receiver;',
+            '      svx_dispatchable _svx__target;',
+            f'      {field_interface(callee)} _svx__provider;',
+            '      bit [63:0] _svx__field_owner;',
+            f'      _svx__target = _svx__ref_lookup_receiver({identity}, _svx__receiver_id, error);',
+            '      if (_svx__target == null) begin ok = 0; return; end',
+            '      if (!$cast(_svx__receiver, _svx__target)) begin',
+            f'        ok = 0; error = $sformatf({json.dumps(callee.canonical_id + ": receiver %0d has no compatible native Ref entry")}, _svx__receiver_id); return;', '      end',
+            '      if (fields != null) begin',
+            '        if (fields.target != _svx__target) begin',
+            f'          ok = 0; error = $sformatf({json.dumps(callee.canonical_id + ": field binding target does not match retained Ref receiver %0d")}, _svx__receiver_id); return;', '        end',
+            '        foreach (fields.ref_ids[i]) if (fields.ref_ids[i] == -1) begin',
+            '          _svx__field_owner = fields.field_owners[i]; break;', '        end',
+            '        if (!svx_inheritance_registry::objects.exists(_svx__field_owner) ||',
+            '            !$cast(_svx__provider, svx_inheritance_registry::objects[_svx__field_owner])) begin',
+            f'          ok = 0; error = $sformatf("{callee.canonical_id}: field owner %0d has no compatible native Ref entry", _svx__field_owner); return;',
+            '        end',
+            f'        _svx__provider.{binder_name(callee)}(fields, 0, _svx__field_owner, {arguments});',
+            '        ok = fields.ok; response = fields.response; error = fields.error; return;',
+            '      end',
+            f'      _svx__receiver.{receiver_method_name(callee)}(request, ok, response, error, {arguments});']
 
 
 def emit_root_call(method, target=None):
@@ -372,8 +806,12 @@ def emit_root_call(method, target=None):
 
     source_refs = tuple(p for p in method.parameters if p.direction in {'ref', 'const ref'})
     callee = target or method
+    group = _root_signature_group(callee)
+    if group:
+        callee = group.members[0]
     refs = tuple(p for p in callee.parameters if p.direction in {'ref', 'const ref'})
-    roots = tuple(replace(p, name=f'_svx__root_{i}') for i, p in enumerate(source_refs))
+    all_roots = tuple(replace(p, name=f'_svx__root_{i}') for i, p in enumerate(source_refs))
+    roots = tuple(all_roots[index] for index in root_formal_indices(method, target))
     selected = tuple(replace(p, name=f'_svx__selected_{i}') for i, p in enumerate(refs))
     name = root_call_name(method, target)
     core = name + '_call'
@@ -382,16 +820,26 @@ def emit_root_call(method, target=None):
     wire_receiver = receiver_capability(method)
     receiver = ((native_base_type + '::') if callee.is_static else
                 '_svx__base::' if native_base_type is not None else 'super.')
+    from .ref_generation import route_cache
+    emitted = route_cache('root_bodies') if typed_receiver else None
+    if emitted is not None:
+        if name in emitted:
+            return []
+        emitted.add(name)
     lines = [] if typed_receiver else _emit_sv_core_method(callee, receiver, core,
                                 ref_actuals=tuple(p.name for p in selected), request_bytes=True,
                                 receiver_type=None if callee.is_static else native_base_type,
                                 static=method.is_static)
+    if group:
+        metadata, method_context, argument_contexts = _root_signature_metadata(group)
+        lines.extend(metadata)
     kind = 'task' if callee.timing == 'task' else 'function'
     qualifier = 'static ' if method.is_static else ''
     return_type = '' if kind == 'task' else 'void '
-    receiver_argument = '_svx__receiver_id, ' if wire_receiver else ''
+    receiver_argument = ('_svx__receiver_id, ' if wire_receiver else '') + ('_svx__target_index, ' if group else '')
     field_argument = 'fields, ' if typed_receiver else ''
     control = (('input bit [63:0] _svx__receiver_id, ' if wire_receiver else '') +
+               ('input int _svx__target_index, ' if group else '') +
                'input int selectors[$], input longint local_ids[$], ' +
                ('input _svx__ref_native_call fields, ' if typed_receiver else '') +
                'ref byte unsigned request[$], inout bit ok, '
@@ -402,37 +850,54 @@ def emit_root_call(method, target=None):
     aliases = tuple(name + f'_Local{i}' for i in range(len(refs)))
     lines.extend('    typedef ' + _sv_ref_type_declaration(parameter, alias) + ';'
                  for parameter, alias in zip(refs, aliases))
+    root_declarations = {parameter.name: _sv_parameters(replace(method, parameters=(parameter,)))
+                         for parameter in roots}
+    selected_declarations = tuple(_sv_parameters(replace(method, parameters=(parameter,)))
+                                  for parameter in selected)
+    from .ref_generation import _closed_function_signature
+    target_cache = route_cache('root_targets') if typed_receiver else None
+    target_key = None
+    if target_cache is not None and _closed_function_signature((*selected_declarations, control)):
+        target_key = ((group if group else
+                       (callee.canonical_id, callee.ref_receiver_id, receiver_type(callee))),
+                      callee.is_static, qualifier, kind, selected_declarations, control)
+
+    def diagnostic(suffix, depth=None):
+        if not group:
+            return json.dumps(callee.canonical_id + ('.' + refs[depth].name if depth is not None else '') + suffix)
+        if depth is None:
+            return '{' + method_context + ', ' + json.dumps(suffix) + '}'
+        return '{' + method_context + ', ".", ' + argument_contexts[depth] + ', ' + json.dumps(suffix) + '}'
     # Each stage adds one real ref formal. This is linear in the number of
     # stages, rather than emitting every possible argument permutation.
+    next_required = frozenset()
+    next_name = None
+    source_indices = {parameter.name: index for index, parameter in enumerate(source_refs)}
     for depth in range(len(refs), -1, -1):
-        declarations = _sv_parameters(replace(method, parameters=roots + selected[:depth]))
-        lines.append(f'    {qualifier}{kind} {return_type}{name}_{depth}({declarations}, {control});')
+        if depth == len(refs) and target_key is not None:
+            previous = target_cache.get(target_key)
+            if previous is not None:
+                next_name = previous
+                continue
+        start = len(lines)
+        required = set(next_required)
+        forwarded_roots = ([all_roots[index].name for index in sorted(next_required)]
+                           if typed_receiver else root_names)
+        lines.append('')
         if depth == len(refs):
             arguments = ', '.join(p.name for p in selected)
             if typed_receiver:
-                from .ref_fields import interface_type as field_interface, binder_name
-                message = json.dumps(callee.canonical_id + ': receiver %0d has no compatible native Ref entry')
-                lines.extend([f'      {receiver_type(callee)} _svx__receiver;',
-                              '      svx_dispatchable _svx__target;',
-                              f'      {field_interface(callee)} _svx__provider;',
-                              '      bit [63:0] _svx__field_owner;',
-                              f'      _svx__target = _svx__ref_lookup_receiver({json.dumps(callee.canonical_id)}, _svx__receiver_id, error);',
-                              '      if (_svx__target == null) begin ok = 0; return; end',
-                              '      if (!$cast(_svx__receiver, _svx__target)) begin',
-                              f'        ok = 0; error = $sformatf({message}, _svx__receiver_id); return;', '      end',
-                              '      if (fields != null) begin',
-                              '        if (fields.target != _svx__target) begin',
-                              f'          ok = 0; error = $sformatf({json.dumps(callee.canonical_id + ": field binding target does not match retained Ref receiver %0d")}, _svx__receiver_id); return;', '        end',
-                              '        foreach (fields.ref_ids[i]) if (fields.ref_ids[i] == -1) begin',
-                              '          _svx__field_owner = fields.field_owners[i]; break;', '        end',
-                              '        if (!svx_inheritance_registry::objects.exists(_svx__field_owner) ||',
-                              '            !$cast(_svx__provider, svx_inheritance_registry::objects[_svx__field_owner])) begin',
-                              f'          ok = 0; error = $sformatf("{callee.canonical_id}: field owner %0d has no compatible native Ref entry", _svx__field_owner); return;',
-                              '        end',
-                              f'        _svx__provider.{binder_name(callee)}(fields, 0, _svx__field_owner, {arguments});',
-                              '        ok = fields.ok; response = fields.response; error = fields.error; return;',
-                              '      end',
-                              f'      _svx__receiver.{receiver_method_name(callee)}(request, ok, response, error, {arguments});'])
+                if group:
+                    lines.append('      case (_svx__target_index)')
+                    for index, member in enumerate(group.members):
+                        lines.extend([f'        {index}: begin // {member.canonical_id}',
+                                      *('    ' + line for line in _root_receiver_body(member, arguments)),
+                                      '        end'])
+                    lines.extend(['        default: begin',
+                                  '          ok = 0; error = "unknown retained Ref target index";',
+                                  '        end', '      endcase'])
+                else:
+                    lines.extend(_root_receiver_body(callee, arguments))
             else:
                 lines.append(f'      {core}(request, ok, response, error, {arguments});')
         else:
@@ -446,45 +911,48 @@ def emit_root_call(method, target=None):
                     continue
                 if candidate.direction == 'const ref' and refs[depth].direction == 'ref':
                     continue
-                arguments = root_names + [p.name for p in selected[:depth]] + [roots[index].name]
-                lines.append(f'        {index}: {name}_{depth + 1}(' + ', '.join(arguments) +
+                required.add(index)
+                arguments = forwarded_roots + [p.name for p in selected[:depth]] + [all_roots[index].name]
+                lines.append(f'        {index}: {next_name}(' + ', '.join(arguments) +
                              ', ' + receiver_argument + 'selectors, local_ids, ' + field_argument + 'request, ok, response, error);')
             for index, (_, field) in enumerate(method.ref_native_fields, start=len(source_refs)):
                 if (not _same_native_type(field.type_binding, refs[depth].type_binding)
                         or field.handle != refs[depth].handle):
                     continue
-                arguments = root_names + [p.name for p in selected[:depth]] + ['this.' + field.name]
-                lines.append(f'        {index}: {name}_{depth + 1}(' + ', '.join(arguments) +
+                arguments = forwarded_roots + [p.name for p in selected[:depth]] + ['this.' + field.name]
+                lines.append(f'        {index}: {next_name}(' + ', '.join(arguments) +
                              ', ' + receiver_argument + 'selectors, local_ids, ' + field_argument + 'request, ok, response, error);')
-            for index, (_, expression, candidate) in enumerate(
+            for index, (member, expression, candidate) in enumerate(
                     members, start=len(source_refs) + len(method.ref_native_fields)):
                 if (not _same_native_type(candidate, refs[depth].type_binding)
                         or not _same_handle(candidate.handle, refs[depth].handle)
                         or candidate.direction == 'const ref' and refs[depth].direction == 'ref'):
                     continue
-                arguments = root_names + [p.name for p in selected[:depth]] + [expression]
+                if member[0] == 'root':
+                    required.add(source_indices[member[1]])
+                arguments = forwarded_roots + [p.name for p in selected[:depth]] + [expression]
                 indices = {f'index{i}': f'selectors[{len(refs) + depth * rank + i}]'
                            for i in range(len(candidate.array_bounds))}
                 arguments[-1] = expression.format(**indices)
-                call = f'{name}_{depth + 1}(' + ', '.join(arguments) + ', ' + receiver_argument + 'selectors, local_ids, ' + field_argument + 'request, ok, response, error);'
+                call = f'{next_name}(' + ', '.join(arguments) + ', ' + receiver_argument + 'selectors, local_ids, ' + field_argument + 'request, ok, response, error);'
                 if candidate.array_bounds:
                     checks = ' && '.join(f'{indices[f"index{i}"]} >= 0 && {indices[f"index{i}"]} < {size}'
                                          for i, size in enumerate(candidate.array_bounds))
-                    error = json.dumps(f'{callee.canonical_id}.{refs[depth].name}: fixed Ref element index is out of range')
+                    error = diagnostic(': fixed Ref element index is out of range', depth)
                     lines.extend([f'        {index}: begin', f'          if ({checks}) {call}',
                                   f'          else begin ok = 0; error = {error}; end',
                                   '        end'])
                 else:
                     lines.append(f'        {index}: {call}')
-            message = json.dumps(f'{callee.canonical_id}.{refs[depth].name}: incompatible retained Ref selector')
-            arguments = root_names + [p.name for p in selected[:depth]] + ['local_slot.value']
+            message = diagnostic(': incompatible retained Ref selector', depth)
+            arguments = forwarded_roots + [p.name for p in selected[:depth]] + ['local_slot.value']
             suffix = ', ' + receiver_argument + 'selectors, local_ids, ' + field_argument + 'request, ok, response, error);'
-            call = f'{name}_{depth + 1}(' + ', '.join(arguments) + suffix
+            call = f'{next_name}(' + ', '.join(arguments) + suffix
             field_placeholder = []
             if typed_receiver:
-                field_actuals = root_names + [p.name for p in selected[:depth]] + ['field_value']
+                field_actuals = forwarded_roots + [p.name for p in selected[:depth]] + ['field_value']
                 field_placeholder = [f'          if (fields != null && local_index >= 0 && local_index < local_ids.size() && local_ids[local_index] == -1) begin',
-                                     f'            {name}_{depth + 1}(' + ', '.join(field_actuals) + suffix,
+                                     f'            {next_name}(' + ', '.join(field_actuals) + suffix,
                                      '            return;', '          end']
             lines.extend(['        default: begin',
                           f'          local_index = -1 - selectors[{depth}];',
@@ -495,10 +963,28 @@ def emit_root_call(method, target=None):
                           f'            ok = 0; error = {message}; return;', '          end',
                           f'          {call}', '        end',
                           '      endcase'])
+        retained_names = ([all_roots[index].name for index in sorted(required)]
+                          if typed_receiver else root_names)
+        declarations = ', '.join((*[root_declarations[item] for item in retained_names],
+                                  *selected_declarations[:depth]))
+        formals = ', '.join(filter(None, (declarations, control)))
+        stage = f'{name}_{depth}'
+        if depth == len(refs) and target_key is not None:
+            from .generated_names import name_for
+            stage = name_for(('root_native_target', target_key), lambda: 'root_target_' + callee.name)
+            target_cache[target_key] = stage
+        lines[start] = f'    {qualifier}{kind} {return_type}{stage}({formals});'
+        next_name = stage
+        if typed_receiver:
+            next_required = frozenset(required)
         lines.extend([f'    end{kind}', ''])
-    declarations = _sv_parameters(replace(method, parameters=roots))
+    declarations = ', '.join(root_declarations.values())
+    entry_roots = ([all_roots[index].name for index in sorted(next_required)]
+                   if typed_receiver else root_names)
+    entry_prefix = ', '.join(entry_roots) + ', ' if entry_roots else ''
     lines.extend([
-        f'    {qualifier}{kind} {return_type}{name}({declarations}, input svx_field_operation operation,',
+        f'    {qualifier}{kind} {return_type}{name}(' + (declarations + ', ' if declarations else '') +
+        ('input int _svx__target_index, ' if group else '') + 'input svx_field_operation operation,',
         '      output bit ok, output chandle response, output string error);',
         '      int selectors[$];', '      longint local_ids[$];', '      int offset = 0;',
         '      bit has_locals = 0;', '      byte unsigned bytes[$];',
@@ -524,14 +1010,14 @@ def emit_root_call(method, target=None):
            '        field_request.payload = bytes;',
            '        _svx__ref_decode_call(field_request, fields, ok, error);', '        if (!ok) return;',
            '        if (!fields.has_fields) begin',
-           f'          ok = 0; error = {json.dumps(callee.canonical_id + ": field route payload contains no foreign field selectors")}; return;', '        end',
+           f'          ok = 0; error = {diagnostic(": field route payload contains no foreign field selectors")}; return;', '        end',
            f'        if (fields.ref_ids.size() != {len(refs)}) begin',
-           f'          ok = 0; error = $sformatf({json.dumps(callee.canonical_id + f": field route expected {len(refs)} Ref arguments, got %0d")}, fields.ref_ids.size()); return;', '        end',
-           f'        if (fields.method_id != {json.dumps(callee.canonical_id)}) begin',
-           f'          ok = 0; error = $sformatf({json.dumps(callee.canonical_id + ": field route method mismatch, got %s")}, fields.method_id); return;', '        end',
+           f'          ok = 0; error = $sformatf({diagnostic(f": field route expected {len(refs)} Ref arguments, got %0d")}, fields.ref_ids.size()); return;', '        end',
+           f'        if (fields.method_id != {method_context if group else json.dumps(callee.canonical_id)}) begin',
+           f'          ok = 0; error = $sformatf({diagnostic(": field route method mismatch, got %s")}, fields.method_id); return;', '        end',
            '        bytes = fields.request;', '      end'] if typed_receiver else []),
         '      ok = 1;',
-        f'      {name}_0(' + ', '.join(root_names) + ', ' + receiver_argument + 'selectors, local_ids, ' + field_argument + 'bytes, ok, response, error);',
+        f'      {next_name}(' + entry_prefix + receiver_argument + 'selectors, local_ids, ' + field_argument + 'bytes, ok, response, error);',
         f'    end{kind}', '',
     ])
     return lines

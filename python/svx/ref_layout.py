@@ -3,11 +3,20 @@
 from .errors import SVXInheritanceError
 
 
+def _known_leaf(codec, svtypes):
+    # Exact built-ins only: custom subclasses retain descriptor validation.
+    return type(codec) in (svtypes.Bit, svtypes.Logic, svtypes.Int, svtypes.LongInt,
+                           svtypes.Real, svtypes.ShortReal, svtypes.String, svtypes.RemoteRef)
+
+
 def has_moving_elements(codec):
     import svtypes
 
     if isinstance(codec, (svtypes.DynArray, svtypes.AssocArray)):
         return True
+    if isinstance(codec, (svtypes.Bit, svtypes.Logic, svtypes.Enum, svtypes.Real,
+                          svtypes.ShortReal, svtypes.String, svtypes.RemoteRef)):
+        return False
     descriptor = svtypes.FieldDescriptor(codec)
     if isinstance(codec, svtypes.Array):
         return has_moving_elements(descriptor.resolve_path(svtypes.FieldPath().index(0)).codec)
@@ -22,7 +31,6 @@ def declared_ref_layout(codec, *, where, native_type=None, handle_type=None):
     import svtypes
 
     def visit(value):
-        descriptor = svtypes.FieldDescriptor(value)
         if isinstance(value, (svtypes.Array, svtypes.DynArray, svtypes.AssocArray)):
             from pyslang.syntax import SyntaxTree
 
@@ -37,11 +45,14 @@ def declared_ref_layout(codec, *, where, native_type=None, handle_type=None):
                 child = value.value_codec
                 node['key_sv'] = svtypes.sv_type_expression(value.key_codec)
             else:
-                child = descriptor.resolve_path(svtypes.FieldPath().index(0)).codec
+                child = svtypes.FieldDescriptor(value).resolve_path(svtypes.FieldPath().index(0)).codec
             node['element'] = visit(child)
         else:
             node = {'sv': handle_type if isinstance(value, svtypes.RemoteRef) and handle_type else
                           svtypes.sv_type_expression(value)}
+            if _known_leaf(value, svtypes):
+                return node
+            descriptor = svtypes.FieldDescriptor(value)
             schema = descriptor.schema_descriptor.schema
             if schema.get('kind') == 'struct':
                 node['members'] = {
@@ -145,7 +156,6 @@ def validate_ref_layout(raw, codec, *, where):
                     declaration = parts[0] + ' _svx_type' + parts[1]
             _check_sv_type(native, location + '.sv', declaration=declaration)
         result = {'sv': native}
-        descriptor = svtypes.FieldDescriptor(value)
         if isinstance(value, (svtypes.Array, svtypes.DynArray, svtypes.AssocArray)):
             if 'members' in node:
                 raise SVXInheritanceError(f'{location}: a container cannot declare struct members')
@@ -159,11 +169,16 @@ def validate_ref_layout(raw, codec, *, where):
             else:
                 if 'key_sv' in node:
                     raise SVXInheritanceError(f'{location}: only associative arrays declare a key type')
-                child = descriptor.resolve_path(svtypes.FieldPath().index(0)).codec
+                child = svtypes.FieldDescriptor(value).resolve_path(svtypes.FieldPath().index(0)).codec
             result['element'] = visit(node.get('element'), child, location + '.element')
         else:
             if 'element' in node or 'key_sv' in node:
                 raise SVXInheritanceError(f'{location}: a non-container cannot declare an element or key type')
+            if _known_leaf(value, svtypes):
+                if 'members' in node:
+                    raise SVXInheritanceError(f'{location}: only struct values declare native members')
+                return result
+            descriptor = svtypes.FieldDescriptor(value)
             schema = descriptor.schema_descriptor.schema
             if schema.get('kind') == 'struct':
                 members = node.get('members')

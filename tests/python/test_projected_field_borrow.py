@@ -111,7 +111,7 @@ def test_native_field_pop_keeps_the_encoded_removed_value(monkeypatch):
     payload = svtypes.Int().pack(9)
     monkeypatch.setattr('svx._native.inheritance_call_sv', lambda *args, **kwargs: payload)
     assert _NativeFieldTransport().write_field(91, 'sv://borrow/Owner.words', '{}',
-        '[{"kind":"index","index":0}]', 'pop', None) == payload
+        svtypes.FieldPath().index(0), 'pop', None) == payload
 
 
 def test_projected_borrow_backend_close_invalidates_tokens_without_transport():

@@ -22,8 +22,15 @@ def test_source_method_checks_index_each_fact_once(monkeypatch, count):
     declaration = dict(symbol='p::C', methods=[dict(name=f'f{i}', timing='function') for i in range(count)])
     monkeypatch.setattr(scan, 'scan_sv_sources', lambda *a, **kw: {'p::C': fact})
     monkeypatch.setattr(scan, '_validate_member_types', lambda *a, **kw: None)
-    scan.validate_sv_declarations([declaration, declaration], [])
-    assert visits['members'] == count
+    walk = scan._source_lineage
+
+    def lineage(*args):
+        visits['lineages'] += 1
+        return walk(*args)
+
+    monkeypatch.setattr(scan, '_source_lineage', lineage)
+    scan.validate_sv_declarations([declaration] * 17, [])
+    assert visits == {'members': count, 'lineages': 1}
 
 
 def test_source_method_index_preserves_nearest_declaration_and_virtual_ancestry(monkeypatch):

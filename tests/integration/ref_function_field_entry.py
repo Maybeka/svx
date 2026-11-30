@@ -140,6 +140,11 @@ class Hooks:
 
     @staticmethod
     @svx.inheritance_method
+    def rooted_again(count: svtypes.Ref[svtypes.Int]) -> svx.Function[svtypes.Int]:
+        return rooted_field(owner.words[1], count)
+
+    @staticmethod
+    @svx.inheritance_method
     def plain(mode: svtypes.Int) -> svx.Function[svtypes.Int]:
         return plain_field(mode)
 
@@ -267,9 +272,19 @@ class PythonDriver(Driver):
         assert self.stored.value == [10, 77, 30]
         return result
 
+    def work_named(self, tally: svtypes.Ref[svtypes.Int],
+                   message: svtypes.Ref[svtypes.String]) -> svx.Function[svtypes.Int]:
+        initial = tally.value
+        assert self.root_value(tally) == initial
+        tally.value += 2
+        message.value += '-forwarded'
+        return int(self.root_value(tally))
+
     def roots(self, words: svtypes.Ref[svtypes.Queue[svtypes.Int]], count: svtypes.Ref[svtypes.Int],
               note: svtypes.Ref[svtypes.String]) -> svx.Function[svtypes.Int]:
-        return modify_roots(owner.words[1], words, count, note)
+        result = modify_roots(owner.words[1], words, count, note)
+        assert self.root_value(count) == 8
+        return result
 
 
 @svx.export(name='ref-function-field.prepare')

@@ -6,6 +6,7 @@ package ref_function_field_pkg;
   class Driver;
     Words stored;
     virtual function int work(ref int count, ref string note); return -1; endfunction
+    virtual function int work_named(ref int tally, ref string message); return -1; endfunction
     virtual function int roots(ref Words words, ref int count, ref string note); return -1; endfunction
     function int root_value(const ref int count); return count; endfunction
     virtual function int plain(input int mode, output int observed, inout int total); return -1; endfunction

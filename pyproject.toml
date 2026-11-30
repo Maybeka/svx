@@ -60,6 +60,7 @@ packages = ["svx"]
   "sv/svx_process.sv",
   "sv/svx_ref_service.sv",
   "sv/svx_ref_slots.sv",
+  "sv/svx_ref_sequences.sv",
   "sv/svx_signal.sv",
   "sv/svx_timing.sv",
   "sv/svx_waveform.sv",

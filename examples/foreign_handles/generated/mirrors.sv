@@ -164,12 +164,6 @@ package svx_call_records_pkg;
       svx_pkg::svx_require_unpacked_all("_svx__call_foreign_handles_HandlePortal_retain_packet_Request", "request", "record", offset, bytes.size());
       return value;
     endfunction
-
-    function chandle encode();
-      byte unsigned bytes[$];
-      this.pack(bytes);
-      return svx_pkg::svx_payload_from_byte_queue(bytes, "svx-inheritance", "", "application/x-svx-inheritance");
-    endfunction
 endclass
 
   class _svx__call_foreign_handles_HandlePortal_retain_packet_Response extends svtypes_pkg::sv_object;
@@ -317,29 +311,10 @@ endclass
       __svtypes_transfer_fields(bytes, offset, 1);
     endfunction
 
-    static function _svx__call_foreign_handles_HandlePortal_retain_packet_Response decode(input chandle payload);
-      byte unsigned bytes[$];
-      int offset;
-      _svx__call_foreign_handles_HandlePortal_retain_packet_Response value;
-      value = new();
-      offset = 0;
-      svx_pkg::svx_payload_to_byte_queue(payload, bytes);
-      value.unpack(bytes, offset);
-      svx_pkg::svx_require_unpacked_all("_svx__call_foreign_handles_HandlePortal_retain_packet_Response", "request", "record", offset, bytes.size());
-      return value;
-    endfunction
-
     function chandle encode();
       byte unsigned bytes[$];
       this.pack(bytes);
       return svx_pkg::svx_payload_from_byte_queue(bytes, "svx-inheritance", "", "application/x-svx-inheritance");
-    endfunction
-
-    static function _svx__call_foreign_handles_HandlePortal_retain_packet_Response from_request(input _svx__call_foreign_handles_HandlePortal_retain_packet_Request request);
-      _svx__call_foreign_handles_HandlePortal_retain_packet_Response value;
-      value = new();
-
-      return value;
     endfunction
 endclass
 
@@ -499,12 +474,6 @@ endclass
       svx_pkg::svx_require_unpacked_all("_svx__call_foreign_handles_HandlePortal_exercise_bus_Request", "request", "record", offset, bytes.size());
       return value;
     endfunction
-
-    function chandle encode();
-      byte unsigned bytes[$];
-      this.pack(bytes);
-      return svx_pkg::svx_payload_from_byte_queue(bytes, "svx-inheritance", "", "application/x-svx-inheritance");
-    endfunction
 endclass
 
   class _svx__call_foreign_handles_HandlePortal_exercise_bus_Response extends svtypes_pkg::sv_object;
@@ -652,29 +621,10 @@ endclass
       __svtypes_transfer_fields(bytes, offset, 1);
     endfunction
 
-    static function _svx__call_foreign_handles_HandlePortal_exercise_bus_Response decode(input chandle payload);
-      byte unsigned bytes[$];
-      int offset;
-      _svx__call_foreign_handles_HandlePortal_exercise_bus_Response value;
-      value = new();
-      offset = 0;
-      svx_pkg::svx_payload_to_byte_queue(payload, bytes);
-      value.unpack(bytes, offset);
-      svx_pkg::svx_require_unpacked_all("_svx__call_foreign_handles_HandlePortal_exercise_bus_Response", "request", "record", offset, bytes.size());
-      return value;
-    endfunction
-
     function chandle encode();
       byte unsigned bytes[$];
       this.pack(bytes);
       return svx_pkg::svx_payload_from_byte_queue(bytes, "svx-inheritance", "", "application/x-svx-inheritance");
-    endfunction
-
-    static function _svx__call_foreign_handles_HandlePortal_exercise_bus_Response from_request(input _svx__call_foreign_handles_HandlePortal_exercise_bus_Request request);
-      _svx__call_foreign_handles_HandlePortal_exercise_bus_Response value;
-      value = new();
-
-      return value;
     endfunction
 endclass
 
@@ -821,18 +771,6 @@ endclass
       __svtypes_object_number = incoming_svtypes_object_number;
       svtypes_pkg::register_object(this);
       __svtypes_transfer_fields(bytes, offset, 1);
-    endfunction
-
-    static function _svx__call_example_bus_if_master_read_Response decode(input chandle payload);
-      byte unsigned bytes[$];
-      int offset;
-      _svx__call_example_bus_if_master_read_Response value;
-      value = new();
-      offset = 0;
-      svx_pkg::svx_payload_to_byte_queue(payload, bytes);
-      value.unpack(bytes, offset);
-      svx_pkg::svx_require_unpacked_all("_svx__call_example_bus_if_master_read_Response", "request", "record", offset, bytes.size());
-      return value;
     endfunction
 
     function chandle encode();
@@ -998,12 +936,6 @@ endclass
       svx_pkg::svx_require_unpacked_all("_svx__call_example_bus_if_master_write_Request", "request", "record", offset, bytes.size());
       return value;
     endfunction
-
-    function chandle encode();
-      byte unsigned bytes[$];
-      this.pack(bytes);
-      return svx_pkg::svx_payload_from_byte_queue(bytes, "svx-inheritance", "", "application/x-svx-inheritance");
-    endfunction
 endclass
 
   class _svx__call_example_bus_if_master_write_data_Request extends svtypes_pkg::sv_object;
@@ -1161,12 +1093,6 @@ endclass
       value.unpack(bytes, offset);
       svx_pkg::svx_require_unpacked_all("_svx__call_example_bus_if_master_write_data_Request", "request", "record", offset, bytes.size());
       return value;
-    endfunction
-
-    function chandle encode();
-      byte unsigned bytes[$];
-      this.pack(bytes);
-      return svx_pkg::svx_payload_from_byte_queue(bytes, "svx-inheritance", "", "application/x-svx-inheritance");
     endfunction
 endclass
 endpackage : svx_call_records_pkg

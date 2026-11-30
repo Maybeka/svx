@@ -113,11 +113,11 @@ def test_lease_field_route_keeps_distinct_owner_ids_and_never_migrates_fields(mo
             actual, width = kind.unpack(operation.payload[offset:])
             assert actual == expected
             offset += width
-        from svx.field_storage import _field_operation_wire, _path_wire
+        from svx.field_storage import _field_operation_wire
         paths, width = svtypes.Queue[svtypes.Queue[svtypes.Bit[8]]]().unpack(operation.payload[offset:])
         first_path = svtypes.FieldPath().member('count') if subpath else svtypes.FieldPath()
         second_path = svtypes.FieldPath().member('samples').index(2) if subpath else svtypes.FieldPath()
-        assert paths == [[], *(list(_field_operation_wire(_path_wire(path), 'read', None))
+        assert paths == [[], *(list(_field_operation_wire(path, 'read', None))
                                for path in (first_path, second_path, first_path))]
         offset += width
         assert operation.payload[offset:] == b'business'

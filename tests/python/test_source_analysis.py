@@ -66,7 +66,7 @@ def test_raw_syntax_shared_across_semantic_consumers(tmp_path, shared):
     assert analysis.parse_seconds > 0
 
 
-def test_cli_generation_reuses_verified_syntax_but_not_discovery_semantics(tmp_path, monkeypatch):
+def test_audited_export_retains_model_without_rebuilding_discovery_semantics(tmp_path, monkeypatch):
     from io import StringIO
     from svx.cli import main
     from tests.python.test_semantic_handle_discovery import source_file
@@ -83,17 +83,13 @@ def test_cli_generation_reuses_verified_syntax_but_not_discovery_semantics(tmp_p
     args = ['export', '--audit', '--class', 'p::A', '--sv-source', str(source),
             '--out', str(tmp_path / 'generated')]
     assert main(args, out=StringIO()) == 0
-    assert len(sessions) == 2
-    discovery, generation = sessions
-    assert generation is not discovery
-    assert generation.source_manager is discovery.source_manager
-    assert generation.parse_batches == 0 and generation.syntax_reuses >= 3
+    assert len(sessions) == 1
+    discovery = sessions[0]
     assert discovery.parse_batches == 0
-    assert discovery.class_fact_builds > 0 and generation.class_fact_reuses > 0
-    assert not set(map(id, generation.compilations.values())) & set(map(id, discovery.compilations.values()))
+    assert discovery.class_fact_builds > 0
     assert main(args + ['--check'], out=StringIO()) == 0
-    assert len(sessions) == 4 and sessions[-1].parse_batches == 0
-    assert sessions[-1].source_manager is not generation.source_manager
+    assert len(sessions) == 2 and sessions[-1].parse_batches == 0
+    assert sessions[-1].source_manager is not discovery.source_manager
     assert frontend._analysis.get() is None
 
 
@@ -153,6 +149,104 @@ def test_class_fact_reuse_is_immutable_and_result_dictionaries_are_independent(t
         assert second['p::Base'] is fact
         assert analysis.class_fact_builds == 1 and analysis.class_fact_reuses == 0
         assert analysis.class_inventory_builds == 1 and analysis.class_inventory_reuses == 1
+
+
+def test_export_reads_members_only_for_selected_class_and_ancestors(tmp_path, monkeypatch):
+    import svx.sv_scan as scan
+
+    source = tmp_path / 'source.sv'
+    source.write_text('''package p;
+      class Base; function int run(); return 1; endfunction endclass
+      class Selected extends Base; int value; endclass
+      typedef Selected Alias;
+      class Unselected; function int never_read(); return 2; endfunction endclass
+    endpackage''')
+    original = scan._class_member_facts
+    members = []
+
+    def read_members(node, **options):
+        members.append(str(node.name).strip())
+        return original(node, **options)
+
+    monkeypatch.setattr(scan, '_class_member_facts', read_members)
+    with frontend.source_analysis():
+        facts = scan_sv_sources([source])
+        assert set(facts) == {'p::Base', 'p::Selected', 'p::Alias', 'p::Unselected'}
+        assert not members
+        assert facts['p::Alias'].fields is facts['p::Selected'].fields
+        assert members == ['Selected']
+    members.clear()
+    with frontend.source_analysis():
+        manifest = manifest_from_declarations(sv_source_files=[source], sv_class_targets=['p::Selected'])
+        assert manifest.classes[0].symbol == 'p::Selected'
+        assert sorted(members) == ['Base', 'Selected']
+
+
+def test_unselected_duplicate_class_still_fails_discovery(tmp_path):
+    from svx.errors import SVXInheritanceError
+
+    source = tmp_path / 'source.sv'
+    source.write_text('package p; class Selected; endclass '
+                      'class Duplicate; endclass class Duplicate; endclass endpackage')
+    with pytest.raises(SVXInheritanceError, match='duplicate SystemVerilog class definition p::Duplicate'):
+        manifest_from_declarations(sv_source_files=[source], sv_class_targets=['p::Selected'])
+
+
+def test_member_selection_only_reads_requested_lexical_parameters(tmp_path, monkeypatch):
+    import svx.sv_scan as scan
+    from svx.errors import SVXInheritanceError
+
+    source = tmp_path / 'source.sv'
+    source.write_text('''package p;
+      class Driver;
+        virtual function int selected(input int x, output int y);
+          y = x; return x;
+        endfunction
+        task ignored(ref int x); endtask
+      endclass
+    endpackage''')
+    actual = scan._method_parameters
+    calls = []
+
+    def parameters(declaration, prototype):
+        calls.append(str(prototype.name).strip())
+        return actual(declaration, prototype)
+
+    monkeypatch.setattr(scan, '_method_parameters', parameters)
+    with frontend.source_analysis():
+        manifest = manifest_from_declarations(sv_source_files=[source], sv_class_targets=['p::Driver'],
+                                              sv_member_targets=['selected'])
+        assert [method.name for method in manifest.classes[0].methods] == ['selected']
+        assert calls == ['selected']
+
+    wrong = {'symbol': 'p::Driver', 'methods': [{'name': 'selected', 'parameters': [
+        {'name': 'x', 'direction': 'input'}, {'name': 'y', 'direction': 'inout'}]}]}
+    with pytest.raises(SVXInheritanceError, match=r'p::Driver.selected parameter 1 expects output y'):
+        scan.validate_sv_declarations([wrong], [source])
+
+
+def test_discovery_reuses_shared_base_lookup_only_in_this_compilation(tmp_path, monkeypatch):
+    from collections import Counter
+    import svx.sv_scan as scan
+
+    source = tmp_path / 'ancestry.sv'
+    classes = [f'Child{i}' for i in range(32)]
+    source.write_text('package p; class Base; endclass ' +
+                      ' '.join(f'class {name} extends Base; endclass' for name in classes) + ' endpackage')
+    calls = Counter()
+    original = scan._lookup_sv_symbol
+
+    def lookup(compilation, symbol):
+        calls[symbol] += 1
+        return original(compilation, symbol)
+
+    monkeypatch.setattr(scan, '_lookup_sv_symbol', lookup)
+    for expected in (1, 2):
+        declarations = scan.discover_sv_class_declarations(
+            [source], [f'sv://p/{name}' for name in classes], binding=None)
+        assert len(declarations) == len(classes) + 1
+        assert all(item['discovery_base_id'] == 'sv://p/Base' for item in declarations[1:])
+        assert calls['p::Base'] == expected
 
 
 def test_proxy_context_is_applied_after_raw_syntax_reuse(tmp_path, monkeypatch):

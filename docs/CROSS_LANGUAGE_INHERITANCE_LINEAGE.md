@@ -282,6 +282,25 @@ remain usable. A constructorless registered-ID view can wrap an existing SVX
 dispatchable endpoint, not an arbitrary raw class handle. Failed attachment
 retires only the new Python binding when the endpoint is caller-owned.
 
+For construction, distinguish three entry points:
+
+- A Python-initiated mirror call is responsible for the selected SV constructor.
+  Python argument evaluation and ordinary Python work after that constructor
+  returns are not part of the SV constructor.
+- When an outer SV `new` calls into a Python initializer, the outer construction
+  is still active. A return from a nested `super.new` is not completion of the
+  outer constructor. A timing violation or failure to complete the required
+  base construction is fatal even with the Python exception policy set to REPORT.
+- Attaching to an existing handle does not call a constructor or transfer
+  ownership. If attachment fails, it does not destroy the underlying SV object
+  or undo already-visible writes.
+
+Retiring an SVX binding cannot revoke a handle already stored by user SV code or
+undo visible writes. Do not rely on catching a failed SV construction to retry it.
+If observers must never see a partly initialized object, publish it only after
+initialization succeeds. See the
+[constructor escape testbench](../tests/integration/ctor_escape_tb.sv).
+
 Malformed codec bytes and an SV fatal are not recoverable transactions. A concrete
 unpacker may already have changed values before detecting trailing data. Container
 slice operations are not atomic batches either. Do not infer general rollback from
@@ -338,6 +357,66 @@ Task callbacks can retain selected container/member slots across waits and
 forward them to checked helpers. Function callbacks use function-only providers
 and cannot use timing operations. Local temporary slots use the public SvTypes
 scoped-storage interface; original SV slots retain their native identity.
+The generated Ref callback delegates session start, completion and function
+operation decoding to shared Ref-only support in `svx_pkg`. Its typed parameter
+dispatch and native call adapters still connect the real SV actuals; the shared
+support does not store a copied replacement for them. Function sessions use
+stack-local control state, while captures and tasks reuse the lease-capable
+state. Built-in scalar Ref operations also share stateless SDK support specialized
+by the exact native type, wire type and packer. Read-only and writable entries
+remain separate; nominal aggregate, handle and custom-codec operations retain
+their generated typed implementation. No actual Ref is stored in the shared
+support. Single-Ref native targets reuse SDK binding implementations for the
+function/task and writable/read-only shapes. Their method-specific adapter still
+owns the receiver type and direct native call. The binding inherits that adapter
+without another invocation object or a new virtual native-call entry. Its typed
+specialization remains per method; shared source is not a claim of eliminating
+all per-method compiled code. Retained-root selection and request decoding share
+one chain for an exact Ref signature and compatible source geometry. An internal
+integer target index avoids copying method-name strings through that chain;
+the original method IDs and parameter names remain in diagnostics and the wire
+contract is unchanged. Single-Ref factory allocation also uses shared SDK code,
+with the same invocation object and receiver binding as before. The final
+receiver checks and native invocation remain specific to each target. This
+sharing preserves nominal types, directions, function/task timing and per-target
+request formats; it does not copy the referenced variables.
+Queue and dynamic-array Ref trees with built-in scalar leaves also share
+stateless sequence operations in the SDK. Generated accessors connect each exact
+native type to its child operation type. Compact path selection stays in the
+generated accessor, avoiding a recursive runtime call at every container level;
+indexing and mutations still operate on the actual SV variable. Read-only
+serialization uses a wire-value snapshot
+where the SvTypes packer requires a mutable argument, as before; that snapshot
+does not replace the Ref actual or participate in writeback. Nominal aggregates,
+handle collections and custom codecs retain explicit typed accessors.
+Multi-Ref methods with matching directions and native-type group geometry share
+a typed slot/validation base. Binding entries and staged lvalue selection share
+by their timing and complete binding shape, while each method retains its own
+receiver, direct native call and error argument names. Successful calls enter
+shared validation directly; they do not call a separate validator for every
+argument. The shared base is part of the same invocation object, not another
+allocation. A single native-type group also reuses one factory for all compatible
+argument positions. These are source-sharing boundaries, not a claim that all
+compiled method specializations disappear.
+For sufficiently heterogeneous signatures, binding selects the held native-type
+group first. If the remaining arguments are all local slots, it invokes the
+target with their typed slot lvalues directly. Field-backed arguments instead
+use one method-local completion chain before the existing field binding. A
+structural source-cost comparison includes that completion chain and retains
+the original selection layout where sharing would increase generated code.
+Neither path stores SV references or replaces them with copied values; aliasing,
+argument order, readonly permissions and timing retain the same contract.
+Field binding passes already selected root and local-slot actuals through
+unchanged. A consecutive run of non-field arguments is skipped in one step,
+rather than recursively reentering the provider for every position. Recursion
+still retains the live field actuals, including when the next field belongs to
+another object. Repeated exact native types share one local typedef; distinct
+nominal types remain distinct. Context, owner and path checks are unchanged.
+Typed value-aggregate Ref accessors construct the response payload once, after
+the selected operation succeeds. Their generated branches retain native path
+selection, codecs, mutations and diagnostics; failed operations return no
+payload. Handle access and ordinary field dispatch keep their own paths.
+This is an implementation boundary, not an additional user API.
 SV-backed dynamic-element Ref is disabled by default; explicit
 `svx.enable_dynamic_element_refs(assume_stable=True)` accepts responsibility for
 keeping all referenced paths stable across SV/Python execution. This is not

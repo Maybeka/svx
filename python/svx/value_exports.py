@@ -234,15 +234,17 @@ class ValueModules:
         self.original_expressions = {}
         self.original_named = None
 
-    def add(self, declaration):
+    def add(self, declaration, *, annotation=None):
         try:
-            return self._add(declaration)
+            return self._add(declaration, annotation=annotation)
         except SVXInheritanceError:
             raise
         except (KeyError, TypeError, ValueError, AttributeError) as error:
             raise SVXInheritanceError(f'invalid public SvTypes value declaration {declaration.symbol}: {error}') from error
 
-    def _add(self, declaration):
+    def _add(self, declaration, *, annotation=None):
+        if annotation is not None and self.codegen:
+            raise SVXInheritanceError('prepared source annotations cannot be reused in a codegen-name view')
         data = declaration.as_dict()
         module_name, name = declaration.module, declaration.name
         if module_name not in self.saved:
@@ -261,19 +263,21 @@ class ValueModules:
             collisions = sorted(set(members) & set(dir(svtypes.Enum)))
             if collisions:
                 raise SVXInheritanceError(f'{declaration.symbol} has unsupported SvTypes Enum member names: {", ".join(collisions)}')
-            base = svtypes.Enum[svtypes.Bit[schema['width'], svtypes.Signed if schema['signed'] else svtypes.Unsigned]]
-            annotation = new_class(class_name, (base,), {},
-                                   lambda namespace: namespace.update({'__module__': module_name, '__qualname__': declaration.qualname, **members}))
+            if annotation is None:
+                base = svtypes.Enum[svtypes.Bit[schema['width'], svtypes.Signed if schema['signed'] else svtypes.Unsigned]]
+                annotation = new_class(class_name, (base,), {},
+                                       lambda namespace: namespace.update({'__module__': module_name, '__qualname__': declaration.qualname, **members}))
         elif schema.get('type_name') == own_name and schema.get('kind') == 'struct':
-            fields = {field['name']: svtypes.materialize_type_spec(
-                _schema_annotation(field['type'], self.named), location=declaration.symbol)
-                      for field in schema['fields']}
-            if not all(_identifier(field) for field in fields):
+            if not all(_identifier(field['name']) for field in schema['fields']):
                 raise SVXInheritanceError(f'{declaration.symbol} has fields requiring explicit Python aliases')
-            from .struct_contract import struct_base
-            base = struct_base(schema.get('packed'), where=declaration.symbol)
-            annotation = type(class_name, (base,), {'__module__': module_name, '__qualname__': declaration.qualname, **fields})
-        else:
+            if annotation is None:
+                fields = {field['name']: svtypes.materialize_type_spec(
+                    _schema_annotation(field['type'], self.named), location=declaration.symbol)
+                          for field in schema['fields']}
+                from .struct_contract import struct_base
+                base = struct_base(schema.get('packed'), where=declaration.symbol)
+                annotation = type(class_name, (base,), {'__module__': module_name, '__qualname__': declaration.qualname, **fields})
+        elif annotation is None:
             annotation = _schema_annotation(schema, self.named)
         actual_identity = svtypes.type_spec_identity(annotation)
         actual_schema = svtypes.schema_descriptor(svtypes.materialize_type_spec(

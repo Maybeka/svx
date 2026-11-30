@@ -72,6 +72,75 @@ def test_user_authored_coverage_is_not_disabled():
     assert value.svtypes_auto_cov.instantiated
 
 
+def test_transport_policy_preserves_custom_factory_signature_and_defaults(monkeypatch):
+    from types import SimpleNamespace
+
+    original = svtypes.Int(17, cov=True)
+    calls = []
+    def factory(seed, *, label):
+        calls.append((seed, label))
+        return original
+
+    monkeypatch.setitem(__import__('sys').modules, 'custom_codec_factory', SimpleNamespace(factory=factory))
+    spec = {'python': {'module': 'custom_codec_factory', 'symbol': 'factory',
+                       'args': [17], 'kwargs': {'label': 'original'}}}
+    codec = inheritance._codec_from_spec(spec, rand=False, cov=False, plusarg=False, dump=False)
+    assert calls == [(17, 'original')]
+    assert codec is not original and codec.value == 17
+    assert not codec.cov and not codec.rand and not codec.plusarg and not codec.dump
+    assert original.cov and original.value == 17
+    assert svtypes.encoding_descriptor(codec) == svtypes.encoding_descriptor(original)
+
+
+def test_object_factory_policy_preserves_target_and_isolates_declarations(monkeypatch):
+    from tests.integration import field_projection_types as types
+
+    class Target(svtypes.SvObject):
+        pass
+    registry = svtypes.ObjectRegistry()
+    svtypes.svobj(registry=registry)(Target)
+    original = svtypes.Object[Target](registry=registry)
+    original.rand = True
+    monkeypatch.setattr(types, 'deep_record', lambda: original)
+    spec = {'python': {'module': types.__name__, 'symbol': 'deep_record'}}
+    projected = inheritance._codec_from_spec(spec, cov=False)
+    transport = inheritance._codec_from_spec(spec, rand=False, cov=False, plusarg=False, dump=False)
+    assert projected is not original and projected.rand and original.rand
+    assert not transport.rand and transport.registry is original.registry
+    assert projected.registry.get(projected.cls_name) is Target
+    with pytest.raises(inheritance.SVXInheritanceError, match='cov'):
+        inheritance._codec_from_spec(spec, cov=True)
+
+
+def test_custom_factory_typeerror_is_not_retried_or_hidden(monkeypatch):
+    from types import SimpleNamespace
+
+    calls = []
+    def factory():
+        calls.append(True)
+        raise TypeError('factory body failed')
+
+    monkeypatch.setitem(__import__('sys').modules, 'custom_codec_factory', SimpleNamespace(factory=factory))
+    spec = {'python': {'module': 'custom_codec_factory', 'symbol': 'factory', 'args': [], 'kwargs': {}}}
+    with pytest.raises(TypeError, match='factory body failed'):
+        inheritance._codec_from_spec(spec, cov=False)
+    assert calls == [True]
+
+
+def test_sv_transport_materializes_each_codec_only_once(monkeypatch):
+    spec = _type_declaration(svtypes.Int, where='single codec test')
+    binding = inheritance._type_binding(spec, 'single codec test', allow_void=False)
+    original = svtypes.type_spec_from_identity
+    calls = []
+    def materialize(*args, **kwargs):
+        calls.append(args[0])
+        return original(*args, **kwargs)
+    monkeypatch.setattr(svtypes, 'type_spec_from_identity', materialize)
+    with inheritance.call_record_generation():
+        inheritance._sv_record_type('sv://aux/Driver#once', 'request', (('item', binding),))
+    assert calls == [spec['svtypes']]
+
+
 def test_default_writer_does_not_read_or_write_hash_baselines(tmp_path, monkeypatch):
     from svx import generated_ownership
     path = PurePosixPath('mirror.py')

@@ -31,7 +31,11 @@ def render_call_record(record, indent=0):
     decode = record_api_name(fields, 'decode')
     encode = record_api_name(fields, 'encode')
     initialize = record_api_name(fields, 'from_request')
-    methods = f'''
+    constructor_fields = getattr(record, '__svx_constructor_fields__', ())
+    kind = record.__dict__.get('__svx_call_record_kind__')
+    methods = ''
+    if kind != 'response':
+        methods += f'''
     static function {name} {decode}(input chandle payload);
       byte unsigned bytes[$];
       int offset;
@@ -43,7 +47,9 @@ def render_call_record(record, indent=0):
       svx_pkg::svx_require_unpacked_all("{name}", "request", "record", offset, bytes.size());
       return value;
     endfunction
-
+'''
+    if kind != 'request' or constructor_fields:
+        methods += f'''
     function chandle {encode}();
       byte unsigned bytes[$];
       this.pack(bytes);
@@ -51,7 +57,6 @@ def render_call_record(record, indent=0):
     endfunction
 '''
     position = text.rfind('endclass')
-    constructor_fields = getattr(record, '__svx_constructor_fields__', ())
     if constructor_fields:
         from .inheritance import _codec_from_spec
         used = {field for field, _ in constructor_fields}
@@ -72,7 +77,7 @@ def render_call_record(record, indent=0):
     endfunction
 '''
     request_type = getattr(record, '__svx_request_type__', None)
-    if request_type:
+    if request_type and record.__svx_inout_fields__:
         assignments = '\n'.join(f'      value.{field} = request.{field};'
                                 for field in record.__svx_inout_fields__)
         methods += f'''

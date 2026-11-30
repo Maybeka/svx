@@ -18,8 +18,8 @@ def test_ordinary_export_keeps_projected_python_int_ref_candidates(tmp_path):
                    '--sv-include-dir', str(root), '--out', str(tmp_path)], out=output)
     assert result == 0, output.getvalue()
     source = (tmp_path/'sv/source.sv').read_text()
-    assert 'this.b_value, _svx__receiver_id, selectors, local_ids, fields, request, ok, response, error);' in source
-    assert 'this.c_value, _svx__receiver_id, selectors, local_ids, fields, request, ok, response, error);' in source
+    assert 'this.b_value, _svx__receiver_id, _svx__target_index, selectors, local_ids, fields, request, ok, response, error);' in source
+    assert 'this.c_value, _svx__receiver_id, _svx__target_index, selectors, local_ids, fields, request, ok, response, error);' in source
     records = (tmp_path/'sv/support/source_call_records.svh').read_text()
     assert re.search(r'typedef\s+int\s+_svx__array_queue_int32\s*\[\$\]\s*;', records)
     assert 'ref svx_call_records_pkg::_svx__array_queue_int32 value' in source
@@ -38,7 +38,10 @@ def test_nested_ref_cancellation_unwinds_independent_workers_before_legacy_depth
     close = service.split('static function void _svx__close_frames(process scope);', 1)[1].split('endfunction', 1)[0]
     assert 'closing_frames[frames[i]] = 1;' in close
     assert 'for (int i = frames.size() - 1; i >= 0; i--)' in close
-    assert 'svx_ref_close(frames[i], closed_ok, closed_error);' in close
+    assert '_svx__ref_retire(frames[i], closed_ok, closed_error);' in close
+    native = (root/'svx_runtime/src/ref_callbacks.cpp').read_text()
+    retire = native.split('void _svx__ref_retire(', 1)[1].split('}', 1)[0]
+    assert 'close_frame(identity, ok, error, true);' in retire
     assert '_svx__close_frames(owner);' in service
     assert 'for (int i = 0; i < native_frames[owner].size(); i++) closing_frames.delete(native_frames[owner][i]);' in service
     step = invocation.split('task automatic svx_ref_step_task(', 1)[1].split('endtask', 1)[0]

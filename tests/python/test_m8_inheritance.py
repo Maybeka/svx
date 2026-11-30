@@ -1452,6 +1452,31 @@ def test_multiple_targets_keep_ancestry_as_context_not_class_declaration_identit
     assert len(model.classes[4].base_lineage) == 3
 
 
+def test_generation_shares_class_index_only_for_the_same_class_tuple(monkeypatch):
+    model = parse_manifest(manifest_data())
+    target = model.classes[0]
+    changed = replace(model, classes=(replace(target, native_type='other_type'), *model.classes[1:]))
+    conflict = replace(model, classes=(*model.classes, changed.classes[0]))
+    build = inheritance._index_manifest_classes
+    class_tuples = []
+
+    def count(classes):
+        class_tuples.append(classes)
+        return build(classes)
+
+    monkeypatch.setattr(inheritance, '_index_manifest_classes', count)
+    with inheritance.call_record_generation():
+        first = inheritance._all_manifest_classes(model)
+        assert inheritance._all_manifest_classes(replace(model)) is first
+        assert inheritance._all_manifest_classes(changed) != first
+        with pytest.raises(SVXInheritanceError, match='differing declaration fields: native_type'):
+            inheritance._all_manifest_classes(conflict)
+    with inheritance.call_record_generation():
+        assert inheritance._all_manifest_classes(model) == first
+    assert len(class_tuples) == 4
+    assert class_tuples[0] is class_tuples[3] is model.classes
+
+
 @pytest.mark.parametrize("conflict", ["member", "prefix"])
 def test_multiple_targets_still_reject_real_declaration_or_prefix_conflicts(conflict):
     from tests.integration.python_root_proxy_schema import probe_manifest_data

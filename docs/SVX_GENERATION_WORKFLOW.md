@@ -47,8 +47,8 @@ faster: compare the enclosing phase and total time to judge actual improvements.
 Output handling is further split into path/ownership preflight, input overwrite
 protection, obsolete-file inventory scanning, manual-edit snapshot/content checks,
 inventory/hash serialization, directory preparation, existing-content comparison,
-staging and atomic replacement. Publication nests its own repeated preflight;
-do not add that nested check twice. Unchanged output has comparison costs but no
+staging and atomic replacement. CLI publication reuses its completed preflight;
+standalone source writers perform their own preflight. Unchanged output has comparison costs but no
 staging/replacement rows. These clocks are disabled unless `--timings` is enabled.
 
 Ordinary export passes its discovered manifest directly to the generator in
@@ -66,6 +66,17 @@ checked; mutable user type declarations are not treated as primitive-cache hits.
 Record reuse distinguishes native bindings, concrete codec classes, allocated
 names and type-reference mode. These caches neither reuse changed semantic ASTs
 nor change the persistent incremental-export contract or generated wire format.
+
+Native class spellings and lexical paths are reused within their owning source
+analysis. The name entries retain their semantic compilation owner, so a symbol
+cannot outlive the C++ graph that defines it. Alias publication and the active
+instance are still resolved on each use; a new analysis does not inherit old
+symbol names. This does not cache mutable Python declarations.
+
+Discovery publishes its already-built source value annotations after validating
+their public identity and schema, instead of rebuilding the same enum or struct.
+Codegen-name views still construct their own declarations, and temporary module
+publication retains its normal restoration behavior.
 
 Source discovery also reuses successful intrinsic semantic conversions and
 SvTypes metadata created from source-owned declarations within one command.
@@ -91,6 +102,157 @@ the next unused suffix per prefix, preserving existing collision results without
 restarting suffix searches. Output ownership preflight reads only the generated
 header prefix; unchanged-content comparisons still run. Hash-based manual-edit
 protection runs only when requested.
+
+Each field emission shares one concrete root codec between its accessors and
+addressed operations, without retaining mutable codecs across exports. Internal
+call records materialize a declaration once with their transport policies. Legacy
+Python codec factories retain their declared arguments; policy changes apply to
+an independent returned declaration, not to the user factory's signature or a
+shared descriptor. Default field emission does not build a relocation AST:
+only `--use-type-reference` needs that parse and owner-dependency check to rewrite
+the original member into a typed kernel parameter. Source validation, protocol
+checks and generated operations are unchanged.
+SV emission constructs call records inside its already-installed codegen-name
+view. Independent record construction still installs and restores its own view;
+the optimization does not reuse declarations across generation commands.
+Deep field emission reads immutable schema views directly when it only needs
+type structure; it does not copy complete schema and encoding descriptors for
+each read-only traversal.
+Native Ref field helpers reuse their already-materialized root codec while still
+validating the complete native layout. Ordinary field helpers do not format
+unused retained-root declarations; callback-bound field and method helpers keep
+the root declarations they require. Leaf layout traversal does not query
+packed-member metadata when there are no members to visit.
+Fixed Ref subslot facts are reused within one native binding boundary, one
+generated contract group or one generated SV class. Parameter and field shapes,
+native identities, directions and layouts remain part of the keys. Field facts
+can be reused between methods without rebuilding their codecs, while root-only
+holding routes do not inspect unrelated object fields. These fact tables are
+discarded after their local operation; they do not reuse semantic ASTs or mutable
+codec instances between commands.
+Task and function field-capture providers also share eligibility facts for the
+same immutable public type bindings within one owner emission. Each fact is a
+moving-element boolean, not a mutable codec. Different native bindings are
+rechecked; legacy or unhashable declarations retain fresh-codec behavior.
+Standalone generation has its own fact scope, and actual helper rendering
+constructs an independent codec when necessary. This avoids rebuilding
+fixed arrays and their element objects just to repeat the same capture test.
+
+Methods with compatible Ref signatures can share typed routing implementations
+inside the same generated SV class. Their public method entries remain
+beside the operations; equivalent private call sites resolve directly to the
+shared route, and forwarding retains the original caller's diagnostic
+context. This shares generated code only, not runtime slots, captured actuals,
+receivers or invocation state. Sharing ends at the class boundary and at the end
+of generation. Classes without Ref callbacks do not load this machinery.
+Private direct/fixed-root routing functions omit source parameters that none of
+their native target formals can use. Original Ref indices, fixed-subslot ranks,
+field selectors and wire decoding are retained, and the outer callback still
+owns every original argument. Routes with different selector layouts stay
+separate. Moving-element lease routes, external slots and field-owner binding
+remain available; callable targets are not removed by this optimization.
+Class-local generation queries reuse immutable Ref parameter sequences and
+receiver capabilities. Identical Ref prototypes require no projection query;
+unpruned routes use their complete declarations as the geometry key. Field loops
+that dispatch through a controller enumerate slot IDs without calculating unused
+root helper names. These changes do not alter generated source or runtime data.
+Compatible task callback entries belonging to one field owner also reuse their
+stateless field-holding helper. Each entry passes its original caller identity
+explicitly; field storage, held arguments and service lifetimes remain distinct.
+This avoids cloning the same field-routing implementation for every callback.
+Compatible function callbacks share complete typed holding implementations and
+field-provider interfaces. Their public entries and per-call source identities
+remain separate. Each invocation has its own SV ref activation and state;
+sharing a function definition does not share its live arguments. Fixed-only
+synchronous pumps use a local structure passed by reference, without creating a
+holding object or lease registry. Moving captures and tasks keep their existing
+lifetime-managed state and leases. Original-root
+target tables stay in the common holding implementation, with the own-call alias
+selected from the current invocation's source. No forwarding-only dispatcher or
+additional runtime holding layer is introduced. Root-only Ref callbacks, including
+fixed scalar roots, can share a pump without generating unused field-capture
+interfaces. Choosing that internal pump does not enable field or moving-element
+borrowing capabilities.
+Functions without original Ref arguments also share compatible field-borrow
+services. Their ordinary Input/Output/Inout arguments and return values remain
+in the individual callback entries; only the field service definitions are
+shared. Each invocation retains independent state and its original method ID.
+Task and function field holders use one stateless static definition scope for native
+Ref calls. Terminal target calls and argument-selection stages with identical
+complete typed signatures and bodies are emitted once in that scope. Holders
+call those implementations directly; no forwarding function, object allocation
+or additional runtime dispatcher is inserted. The original typed holder still
+owns every live Ref activation and supplies the original actual variables and
+diagnostic context. Different native types, directions or selection bodies
+remain distinct. Target-specific calls remain separate even when compatible
+argument-selection stages are shared. These auxiliary definitions stay with field support;
+the actual source-method operation is not moved or split.
+Task and function stages are never merged across their timing boundaries.
+Task holds, service processes, delay execution and cancellation supervision
+remain in their original activations; only static native-call definitions are
+shared. Task entry names are allocated per source and actual declaration so
+different holder-local names cannot collide in the shared definition scope.
+Captured/root routing also shares its terminal target stage within a generated
+class. After every actual has been selected, that stage needs only the invocation
+and the selected native Ref arguments, not the held variable, original roots or
+source context. Intermediate stages still retain their original activation and
+perform the same selector, path and lifetime checks. Target identity, native Ref
+types/directions and task/function/static capabilities distinguish shared stages.
+Provider and receiver validation stay in the terminal body; call sites reference
+it directly without adding a dispatcher or another call level.
+When a route's eligible targets have identical native Ref parameter metadata
+and timing, they can use one argument-selection chain. The existing method-ID
+dispatch then happens in the terminal stage, after the actual variables have
+been bound, instead of before separate copies of that chain. Each target keeps
+its own receiver cast, field-provider binding and actual method call. An
+error-only outer guard preserves unknown-target diagnostic priority; failed
+selection retains the original source and selected target in its message.
+This does not add a dispatch to each Ref read/write or share live storage.
+Targets with different prototypes retain their individual selection routes.
+Intermediate stages are generated from the final call backwards. Each keeps the
+original source variables needed by its own selection or any later stage, with
+the original Ref indices and path checks unchanged. Only stages with identical
+complete native signatures and emitted bodies share an implementation; different
+diagnostics, readonly paths or native endpoints remain distinct when they change
+the body. The outer holding activation still owns all original variables.
+
+Repeated held-variable binding shapes use parameterized auxiliary mixins in
+`svx_call_records_pkg`. Each adapter inherits the binding methods and its own
+typed state; the helpers use the existing implicit receiver and nonvirtual
+native invocation, without another object, forwarding layer or virtual entry.
+Unique shapes stay inline. Actual source-method operations and protocol handling
+remain in their existing locations. This reduces generated source duplication,
+not the number of native type specializations required by the compiler.
+
+Generated source volume is an optimization concern alongside export time. Keep
+core source-level operations visible and locally editable. For auxiliary code,
+first remove redundant functionality and duplicate implementations; required
+helpers may then use compact common implementations or macros, even when those
+helpers are less readable. Do not fragment core logic merely to shorten the main
+file. Count all support files and, when macros are used, their expanded footprint;
+relocating or hiding repeated code is not elimination of its compilation cost.
+Repeated immutable Ref field IDs, native method IDs and fixed-path tables use
+named constants within each Python support file when that reduces source text.
+Only strings and nested tuples are shared, not SvTypes carriers, receivers or
+mutable invocation state. Each complete call contract retains its own flags and
+signature; equal metadata does not make two contracts interchangeable. Mutable,
+unrepeated and tiny values stay inline. These constants contain literal data and
+do not introduce imports, registration calls or runtime validation.
+
+Public SvTypes identities are opaque metadata, not source identifiers. They can
+contain spaces from parameterized handle targets, such as multiple type arguments
+or string parameter values. SVX validates the complete identity and encoding
+descriptor against the resolved SvTypes declaration; native source expressions
+and Python identifiers retain their separate syntax checks.
+
+Audited export reuses its validated discovery model within the same command,
+after checking the on-disk manifest and discovery provenance. Independent
+`inheritance-gen` still loads and validates its inputs normally. Output groups
+are preflighted together before publication, without repeating the same checks
+inside the writer. Incremental reuse still performs fresh content verification
+twice; deterministic framework directory traversal does not cache old digests.
+`--check` still regenerates expected outputs before comparing them, and an
+incremental hit is not guaranteed to be faster than a small complete export.
 
 Contract relocation indexes each Python lexical scope once instead of rescanning
 its imports and assignments for every generated call. SV support extraction
@@ -233,11 +395,21 @@ assigns its input to that member. No manifest, decoder, registration, or other
 file needs to change. Complex methods, virtual callbacks, `super` calls and
 constructor order are not hidden in these macros.
 
+Private Ref case macros in the field support header reuse concrete controller
+calls, not the original user operation. Each invocation still expands to one
+ordinary case item; several invocations can share a source line. This compresses
+auxiliary text without regrouping case labels or adding runtime dispatch.
+Definitions and cleanup remain local to the generated artifact.
+
 For generated SV instance, static and VIF callable methods, each
 `_svx__core_*` owns the complete request/operation/response path. Short local
-Request/Response aliases expose `decode`, `from_request` and `encode`.
-`from_request` copies inout initial values and caller-sized output buffers;
-ordinary output fields retain their declared initialization. The core directly
+Request aliases expose `decode`; response aliases expose `encode`. Unused reverse
+payload conveniences are not generated. Constructor requests retain `encode`
+for their `encode_arguments` factory; all records keep SvTypes `pack`/`unpack`.
+A response additionally
+exposes `from_request` only when inout initial values or caller-sized output
+buffers need copying. Otherwise the core creates it directly with `rsp = new();`.
+Ordinary output fields retain their declared initialization. The core directly
 calls the original method with request/response members. Native-handle adapters
 still perform their required typed reference conversion. Payload queues, offsets
 and record pack/unpack stay inside the record interfaces, reusing SvTypes codecs.
@@ -303,6 +475,12 @@ or turn local writes into whole-container read/modify/write. To change a single
 binding manually, replace its macro invocation with an explicit implementation
 under the same private function name. Changing a shared macro affects all fields
 bound through it.
+Function Ref field holders delegate original-root operations to their existing
+typed controller, rather than repeating its target table in every holding loop.
+The controller still validates the exact target and reports unknown routes with
+the originating method and route context. Typed holding activations and native
+member operations remain in place; this does not copy Ref values or relax
+native type, constness or alias-identity checks.
 For a selected method, the optional artifact inventory's `member_locations`
 table points to its generated Python call and SV core operation. These are
 generation-time locations, not runtime authority; manual edits can shift lines.
@@ -1246,6 +1424,14 @@ of relying on a plain temporary assignment. The String test strictly requires
 the old held element to stay separate from the new queue and records pure SV
 variable-assignment/concatenation baselines. Fixed-array SET keeps ordinary
 assignment so existing fixed element slots are not replaced.
+When a queue's wire element declaration differs from its native SV declaration
+(for example `byte`, `shortint`, or unsigned integer forms), the bridge retains
+the native queue typedef and converts before concatenation:
+`queue = {NativeQueue'(field_wire)}`. The exact type comes from the existing
+native lvalue layout, including named typedefs and nested paths. This preserves
+fresh replacement storage without treating an equal wire width as the complete
+SV element type. Both generation modes use this rule; the default mode does not
+require a `type(...)` expression.
 For function callbacks with Ref formals, moving projected fields reuse that
 function holder and layout selector, including fields on another owner. A typed
 function-only field provider receives the original roots and a controller for
@@ -1393,6 +1579,24 @@ Fixed-member discovery propagates the same endpoint metadata through array
 dimensions, for both original formals and declaration-owned fields. Scalar leaves
 do not retain the parent collection binding. Codec shape and native endpoint
 checks remain separate when discovering a compatible native method or binder.
+
+Compatible function Ref sources can share a typed controller when their closed
+Ref signatures, source-field layouts, timing, receiver capabilities and callable
+targets agree. Each callback retains its own source identity in its per-call
+state, so native self calls, explicit foreign calls and error context remain
+source-specific. Compatible capture interfaces and complete holding functions can
+share definitions; live holding activations and storage remain independent.
+Complete pump profiles retain Ref parameter names as well as native type/layout,
+direction and target capability. Different profiles keep separate implementations.
+Shared field helpers receive the actual field identity, so diagnostics identify
+the selected field rather than the first same-typed field in the generated class.
+
+Root Ref value accessors can also share one function definition within a generated
+SV class when their complete type binding, native layout, direction and static
+capability agree. Each call supplies its original method/parameter diagnostic
+context; parameter names do not force duplicate type operations. Standalone
+emission and legacy unhashable type declarations retain independent accessors.
+This does not merge live variables or change the per-call holding activation.
 
 Native Ref layouts keep source enum/struct typedef names, not their generated
 codec helper names. An outer collection over a named inner array preserves that

@@ -2,6 +2,171 @@
 
 All notable changes to SVX are documented in this file.
 
+## Unreleased
+
+- Reuse repeated held-variable Ref binding definitions through typed auxiliary
+  mixins, retaining implicit receivers, live aliases and nonvirtual native calls.
+  Keep unique binding shapes inline and preserve per-invocation state.
+- Share native Ref binding suffixes after their held actual is no longer used,
+  retaining selected live references, const aliases and task lifetimes without
+  additional forwarding calls. Keep tails inline when only one type can use them.
+- Prepare typed slots once per native Ref signature, retaining explicit held
+  type and const permissions, original diagnostic order and one direct call.
+- Share per-call state declarations and the direct native invocation across one
+  method's different held-type Ref adapters through a local base class, without
+  extra objects, forwarding calls or shared mutable state between invocations.
+- Share receiver and typed-slot preparation between mutable and read-only Ref
+  call entries, retaining mode-specific permissions and direct native binding.
+- Reuse the existing read-only Ref binding tail after the last formal that
+  needs a writable held actual, preserving aliases without copying values.
+- Reuse compatible native Ref root routes across differently named source
+  parameters, preserving public signatures, original argument positions and
+  fixed-member layouts instead of generating duplicate helper families.
+- Share identical native root Ref target calls within their original class and
+  static context, retaining each source's real-argument selection and lifetime.
+- Avoid schema and fingerprint construction when classifying known scalar Ref
+  layouts; retain recursive layout checks for containers and composite types.
+- Reuse existing scope-independent field Ref bindings directly from method
+  holders, without duplicate native selection chains or new runtime wrappers.
+- Share compatible zero-time Ref argument-selection chains for native function
+  targets across function and task callers, retaining task holding lifetimes.
+- Reuse compatible native-function Ref call helpers across function and task
+  callbacks, preserving static and instance boundaries and direct calls.
+- Reuse complete static Ref binding plans before rendering repeated selection
+  functions, preserving the generated source and native type boundaries.
+- Keep task Ref request decoding, cancellation handling and lease operations in
+  one shared runtime implementation, leaving typed variable selection and native
+  method calls in the generated code.
+- Remove unused native Ref forwarding arguments and directly reuse complete
+  compatible dispatchers within each owner, without adding a call layer.
+- Share repeated field-Ref target routes within their original definition scope,
+  retaining native argument declarations, per-source exception branches and
+  diagnostics. Small tables and anonymous or dependent native types stay inline.
+- Reuse typed native-call selection stages across task field holders as well,
+  keeping task/function definitions separate and preserving the original live
+  activations, simulation delays, cancellation ownership and diagnostics.
+- Share identical typed argument-selection stages and native target calls across
+  function field holders in one stateless definition scope, instead of cloning
+  each target graph for every originating Ref signature. Calls remain direct;
+  actual variables, source diagnostics and holding lifetimes stay independent.
+- Share field-borrow services between compatible function callbacks without
+  original Ref arguments, retaining each method's public signature, identity,
+  per-call state and native implementation.
+- Keep fixed-only synchronous Ref pump state in a local structure passed by
+  reference, without allocating a holding object or lease registry. Moving
+  captures and tasks retain their existing lifetime-managed state.
+- Share complete compatible function Ref holding families and field-provider
+  interfaces, retaining per-call aliases, source diagnostics and cleanup without
+  adding a dispatcher. Root-only callbacks, including fixed scalar Ref, do not
+  need field interfaces or broader borrowing capabilities.
+- Keep the actual selected field identity in shared function-field diagnostics.
+- Share equivalent typed root Ref accessors within each generated SV class,
+  passing the original caller's diagnostic context explicitly and retaining
+  native type/layout, const, handle and static boundaries.
+- Share compatible function Ref controllers by complete closed prototypes,
+  field layouts and native target sets, retaining per-call origin and separate
+  capture interfaces instead of duplicating the same target table per source.
+- Call shared captured-Ref implementations directly from task and function
+  holders, removing forwarding-only routines while preserving caller context.
+- Share identical own-receiver and foreign-receiver typed Ref helper families,
+  retaining dynamic receiver selection, complete target prototypes and timing
+  boundaries; untyped native calls keep their class qualifiers.
+- Format original-root dispatch cases once per function Ref emitter instead of
+  rebuilding identical labels and calls for each holding loop; output is unchanged.
+- Index native Ref compatibility candidates by validated type name before the
+  full native, encoding, handle and const checks, including nested fixed-member
+  candidates; retain all field identities, paths and array bounds.
+- Forward field-held function Ref root operations through the existing typed
+  controller once, removing duplicated route tables and their obsolete text-macro
+  optimizer while preserving live aliases and native target checks.
+- Omit unused request encoders and response decoders from private call records,
+  retaining constructor argument encoding and the full SvTypes codec API.
+- Extract Ref source roots, fields and target parameters once per native-call
+  binding pass instead of rebuilding them for each method pair; generated code
+  and native compatibility checks are unchanged.
+- Avoid instance declaration inventory traversal for exact package-qualified
+  class export targets; short names, patterns and instance paths retain discovery.
+- Reuse canonical type keys within each generated Python contract file instead
+  of serializing the same live specification repeatedly; no cross-command cache.
+- Extract class methods, constructor and fields in one member pass, avoiding
+  repeated signature parsing when constructors are absent or declared late.
+- Use deterministic `scandir` traversal for framework fingerprints while
+  retaining fresh two-pass content verification and directory-symlink boundaries.
+- Reuse the validated discovery model within audited export, checking its
+  on-disk manifest and provenance before generation.
+- Reuse CLI output preflight results during publication; independent writers
+  still perform ownership, obsolete-file and manual-edit checks.
+- Report framework fingerprint costs separately in export timings.
+- Materialize internal call-record declarations once, and reuse a concrete field
+  codec through accessor and addressed-operation emission.
+- Avoid per-field relocation parsing when type-reference generation is disabled;
+  the enabled mode retains its AST rewrite and owner-dependency checks.
+- Preserve legacy custom codec factory signatures when applying transport-only
+  policies, without changing shared declaration defaults or retrying factory errors.
+- Retain exact native integer queue types for whole-value replacement, including
+  byte/shortint and unsigned forms, while preserving fresh element storage and
+  the existing Ref lifetime behavior in both generation modes.
+- Reuse native class spellings and lexical paths within their owning semantic
+  analysis, retaining compilation lifetimes while keeping alias and instance
+  selection live; no reuse of changed semantic graphs across commands.
+- Publish already-built source value annotations during discovery while retaining
+  schema and identity validation; codegen-name views remain independent.
+- Read immutable schema views during deep field emission instead of copying
+  complete schema and encoding descriptors for read-only operations.
+- Build SV call records within the emitter's existing codegen-name view instead
+  of rebuilding all named value declarations in a nested view; standalone
+  record construction retains its own isolated view.
+- Reuse field codecs in native Ref helper generation, avoid formatting unused
+  root formals, and query packed-member metadata only for layouts with members.
+  Native layout validation and retained callback-root declarations are unchanged.
+- Accept public SvTypes identities containing spaces, including class handles
+  with multiple parameters or string parameter values. Type identity and encoding
+  metadata still must match the resolved SvTypes declaration exactly.
+- Share equivalent typed Ref routing bodies within each generated SV class,
+  preserving public method entries, slot lifetimes and caller-specific diagnostics.
+  This avoids severe generated-text and memory growth with many compatible Ref
+  methods. Equivalent private call sites reference the shared route directly;
+  classes without Ref callbacks do not load the sharing machinery.
+- Reuse compatible stateless field-holding helpers across task callbacks of the
+  same owner, passing caller identity explicitly and retaining separate runtime
+  storage and capture lifetimes.
+- Share compatible static captured-value routes between function field helpers,
+  retaining their existing typed controllers and individual synchronous loops.
+- Reuse fixed Ref subslot facts within binding and generation operations, and
+  skip object-field traversal for routes that only consume original parameters.
+  Native types, field identities, directions and generated output are preserved.
+- Omit unused source arguments from private typed Ref root routes and share
+  equivalent remaining implementations, preserving original selectors, decoder
+  layout, callback argument lifetimes and external slot/field forwarding.
+- Avoid repeated route-label searches, receiver-capability scans and projection
+  queries for identical Ref prototypes; reuse immutable parameter lists only
+  within the current generated class, without changing emitted source.
+- Share compatible captured/root Ref selector and terminal stages within a
+  generated class, passing only the actuals and source variables the remaining
+  call uses. Original holding activations, selector checks and caller diagnostics
+  remain; no extra runtime dispatch is added.
+- Share repeated immutable Ref field, method and path tables within generated
+  Python support files. Distinct call contracts remain independent; mutable,
+  unrepeated or smaller inline values are not replaced by shared constants.
+- Reuse field capture eligibility within one owner emission across task and
+  function callbacks, avoiding repeated codec construction for fixed fields.
+  Actual helper rendering still uses independent codecs when needed.
+- Reuse immutable SV collection declarations within their generated-name scope
+  and value-type view, avoiding repeated carrier construction and formatting.
+  Native aliases, name collisions and call-record qualification remain intact;
+  explicit codecs and legacy declarations retain fresh rendering.
+- Construct private response records directly when no copy-in fields exist,
+  omitting empty response-initializer helpers. Inout values and caller-sized
+  DPI output buffers retain their existing request-to-response initialization.
+- Index repeated Ref fact and route-name queries by retained immutable owners
+  within one generation scope, while preserving structural sharing between
+  equivalent declarations and fresh handling of mutable or unhashable inputs.
+- Normalize mirror handle arguments before checked Input/Inout preparation,
+  including handle collections, without detaching Ref slots or standard variables.
+- Preserve the causal Python constructor context across synchronous virtual
+  callbacks, including function callbacks using the Ref service dispatcher;
+  task callbacks retain independent evaluator lifetimes.
+
 ## 1.2.0 - 2026-11-14
 
 - Require SvTypes `>=1.6.0,<2.0.0` for public non-owning codec sessions and

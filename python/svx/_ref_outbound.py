@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import svtypes
 
 from .errors import SVXInheritanceError
-from .field_storage import FieldStorageKey, SVXFieldStorage, _field_operation_wire, _path_wire
+from .field_storage import FieldStorageKey, SVXFieldStorage, _field_operation_wire
 
 
 def _control(method, payload):
@@ -18,11 +18,11 @@ class _SlotStorage:
 
     def read(self, key, descriptor, path):
         return _control('operate', svtypes.LongInt().pack(key) +
-                        _field_operation_wire(_path_wire(path), 'read', None))
+                        _field_operation_wire(path, 'read', None))
 
     def write(self, key, descriptor, path, operation, payload):
         result = _control('operate', svtypes.LongInt().pack(key) +
-                          _field_operation_wire(_path_wire(path), operation.value, payload))
+                          _field_operation_wire(path, operation.value, payload))
         return result if operation == svtypes.FieldOperation.POP else None
 
 
@@ -214,7 +214,7 @@ def _field_selectors_wire(keys, paths, roots=()):
             + svtypes.Queue[svtypes.String]().pack([key.field_id if key else root or ''
                                                    for key, root in zip(keys, roots)])
             + svtypes.Queue[svtypes.Queue[svtypes.Bit[8]]]().pack([
-                list(_field_operation_wire(_path_wire(path), 'read', None)) if key or root else []
+                list(_field_operation_wire(path, 'read', None)) if key or root else []
                 for key, root, path in zip(keys, roots, paths)]))
 
 

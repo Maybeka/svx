@@ -69,13 +69,14 @@ def test_static_boundary_reports_method_without_allocating_receiver(monkeypatch)
 
 
 def test_bound_field_transport_reports_field_identity_and_preserves_cause(monkeypatch):
+    from svtypes import FieldPath
     from svx.field_storage import _NativeFieldTransport
     original = RuntimeError('field failure')
     def fail(*_args, **_kwargs):
         raise original
     monkeypatch.setattr(_native, 'inheritance_call_sv', fail)
     with pytest.raises(RuntimeError) as caught:
-        _NativeFieldTransport().read_field(72, 'sv://diagnostics/Base.matrix', '{}', '[]')
+        _NativeFieldTransport().read_field(72, 'sv://diagnostics/Base.matrix', '{}', FieldPath())
     assert caught.value is original
     assert 'Python -> SV field read object=72 field_id=sv://diagnostics/Base.matrix' in original.__notes__[0]
     assert _call_path.get() == ()

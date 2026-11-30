@@ -1,4 +1,5 @@
 import re
+from pathlib import Path
 
 import pytest
 import svtypes
@@ -272,8 +273,8 @@ def test_export_emits_paired_native_struct_member_selectors(tmp_path):
                  '--class', 'ref_fixed_members_pkg::Sink',
                  '--out', str(tmp_path)], out=output) == 0, output.getvalue()
     source = (tmp_path/'mirrors.sv').read_text()
-    assert '_svx__root_0.nested.count, _svx__receiver_id, selectors, local_ids, fields, request, ok, response, error);' in source
-    assert 'this.stored.nested.count, _svx__receiver_id, selectors, local_ids, fields, request, ok, response, error);' in source
+    assert '_svx__root_0.nested.count, _svx__receiver_id, _svx__target_index, selectors, local_ids, fields, request, ok, response, error);' in source
+    assert 'this.stored.nested.count, _svx__receiver_id, _svx__target_index, selectors, local_ids, fields, request, ok, response, error);' in source
     python = (tmp_path/'python/svx_support/svx_mirror/ref_fixed_members_pkg.py').read_text()
     assert 'ref_native_paths' in python
 
@@ -372,8 +373,11 @@ def test_all_task_frames_register_and_retire_their_native_watch(direction):
     method = Method('sv://root/Driver#work', 'work', (Parameter('count', binding, direction),),
                     None, None, 'task', True, False, False)
     text = '\n'.join(_emit_sv_outbound_method(method))
-    assert '_svx__watch_frame(_svx__ref_frame);' in text
-    assert '_svx__unwatch_frame(_svx__ref_frame);' in text
+    assert '_svx__ref_lease::begin_call(' in text
+    assert '_svx__ref_lease::finish_call(_svx__ref_state, 0);' in text
+    runtime = Path('sv/svx_inheritance.sv').read_text()
+    assert 'if (state.ok && !function_context) _svx__ref_service_context::_svx__watch_frame(state.frame);' in runtime
+    assert 'if (!function_context) _svx__ref_service_context::_svx__unwatch_frame(state.frame);' in runtime
 
 
 def test_typed_root_binder_does_not_expand_the_argument_permutation_product():

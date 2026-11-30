@@ -12,6 +12,44 @@ module ref_service_tb;
   _svx__ref_service_endpoint endpoint;
   _svx__ref_service_leases leases = new();
 
+  task automatic check_completion();
+    _svx__ref_service_request request;
+    bit ok;
+    chandle response;
+    string error;
+    byte unsigned sent[$] = '{8'h00, 8'h80, 8'hff};
+    byte unsigned received[$];
+    chandle expected;
+    repeat (1000) begin
+      request = new();
+      request._svx__respond(0, null, "already completed");
+      request._svx__wait(ok, response, error);
+      if (ok || response != null || error != "already completed")
+        $fatal(1, "Ref completion published before wait was lost");
+    end
+    expected = svx_payload_from_byte_queue(sent, "", "", "");
+    request = new();
+    request._svx__respond(1, expected, "");
+    request._svx__wait(ok, response, error);
+    if (!ok || response != expected || error != "") $fatal(1, "Ref completion lost payload ownership");
+    svx_payload_to_byte_queue(response, received);
+    if (received != sent) $fatal(1, "Ref completion changed payload bytes");
+    svx_payload_destroy(response);
+    request = new();
+    fork
+      request._svx__wait(ok, response, error);
+      begin
+        #1ps;
+        request._svx__respond(1, null, "completed after wait");
+      end
+    join
+    if (!ok || response != null || error != "completed after wait")
+      $fatal(1, "Ref completion failed to wake its waiter");
+    if ($test$plusargs("DOUBLE_REPLY"))
+      request._svx__respond(1, null, "duplicate");
+    $display("REF_SERVICE_COMPLETION_PASS");
+  endtask
+
   task automatic hold(ref int value, input _svx__ref_service_endpoint service);
     _svx__ref_service_request request;
     bit stop;
@@ -43,6 +81,7 @@ module ref_service_tb;
   endtask
 
   initial begin
+    check_completion();
     svx_callback_contexts::process_indices[process::self()] = 73;
     expected_context = svx_inheritance_context_id(expected_index);
     endpoint = new();

@@ -15,6 +15,11 @@ virtual class _svx__ref_native_call;
   bit ok = 1;
   chandle response;
   string error;
+  function int _svx__next_field(int depth);
+    int count = ref_ids.size();
+    do depth++; while (depth < count && ref_ids[depth] != -1);
+    return depth;
+  endfunction
   function bit _svx__has_roots();
     foreach (ref_ids[i]) if (ref_ids[i] < -1) return 1;
     return 0;
@@ -156,7 +161,7 @@ class _svx__ref_service_context;
     for (int i = frames.size() - 1; i >= 0; i--) begin
       if (closing_frames.exists(frames[i])) continue;
       closing_frames[frames[i]] = 1;
-      svx_ref_close(frames[i], closed_ok, closed_error);
+      _svx__ref_retire(frames[i], closed_ok, closed_error);
       if (!closed_ok)
         $fatal(2, "SVX Ref frame %0d retirement failed: %s", frames[i], closed_error);
     end
@@ -485,9 +490,21 @@ class _svx__ref_service_leases;
   endfunction
 endclass
 
+typedef struct {
+  longint unsigned frame;
+  string _svx__source_method;
+  bit done;
+  bit ok;
+  string slot;
+  string error;
+  chandle reply;
+  chandle response;
+} _svx__ref_function_state;
+
 class _svx__ref_task_state;
   longint unsigned frame;
   bit park_cancelled_invocation = 1;
+  string _svx__source_method;
   bit done;
   bit ok;
   string slot;

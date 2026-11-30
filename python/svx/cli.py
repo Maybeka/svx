@@ -486,9 +486,16 @@ def _generate_inheritance(args: argparse.Namespace, out: TextIO, consumed: dict,
     input_root = Path(args.artifact_manifest).parent.resolve() if args.artifact_manifest else Path.cwd()
     args._generation_imports = {} if direct else _cached_generation_imports(args, input_root)
     input_fingerprints = {} if direct else _generation_inputs(args, input_root, certified_sources)
-    manifest = discovered_manifest if direct else load_manifest(Path(args.manifest))
+    retained = getattr(args, '_export_discovery_result', None)
+    if retained is not None:
+        manifest_path = Path(args.manifest)
+        if manifest_path.read_text(encoding='utf-8') != retained[1]:
+            raise SVXInheritanceError(f'manifest changed after export discovery: {manifest_path}')
+        validate_discovery_provenance(json.loads(retained[1]), manifest_path)
+    manifest = (discovered_manifest if direct else retained[0] if retained is not None
+                else load_manifest(Path(args.manifest)))
     from .sv_frontend import source_analysis
-    if not direct:
+    if not direct and retained is None:
         with source_analysis() if args.sv_source else nullcontext():
             manifest = enrich_virtual_interface_manifest(
                 manifest, sv_source_files=[Path(item) for item in args.sv_source], **macro_config
@@ -519,7 +526,7 @@ def _generate_inheritance(args: argparse.Namespace, out: TextIO, consumed: dict,
         from .inheritance import projection_plans
         if args.sv_source and not any(
                 plan.steps for plan in projection_plans(manifest)) and not args.sv_stage_dir:
-            from .source_layout import emit_sv_export_bridge
+            from .inheritance import emit_sv_export_bridge
             sv_text = emit_sv_export_bridge(manifest, metadata=startup_metadata)
         else:
             sv_text = emit_sv_mirrors(manifest)
@@ -602,11 +609,12 @@ def _generate_inheritance(args: argparse.Namespace, out: TextIO, consumed: dict,
         return 0
     _export_progress(args, 'Validating output paths and protecting manual edits...' if protect
                      else 'Validating output paths...')
+    python_obsolete = stage_obsolete = ()
     if args.python_out:
-        validate_generated_sources(python_sources, Path(args.python_out), ".svx-generated-python.json",
+        python_obsolete = validate_generated_sources(python_sources, Path(args.python_out), ".svx-generated-python.json",
                                    overwrite=getattr(args, 'overwrite_generated', False), protect=protect)
     if stage_sources is not None:
-        validate_generated_sources(stage_sources, stage_root, ".svx-generated-sv.json",
+        stage_obsolete = validate_generated_sources(stage_sources, stage_root, ".svx-generated-sv.json",
                                    overwrite=getattr(args, 'overwrite_generated', False), protect=protect)
     else:
         for sv_target, source in sv_outputs.items():
@@ -644,32 +652,27 @@ def _generate_inheritance(args: argparse.Namespace, out: TextIO, consumed: dict,
             targets.append(stage_root / ".svx-generated-sv.json.sha256.json")
     if artifact_path is not None:
         targets.append(artifact_path)
-    resolved = set()
+    resolved = {}
     for target in targets:
         path = target.resolve()
         if path in resolved:
             raise SVXInheritanceError(f"generated output path is used more than once: {path}")
-        resolved.add(path)
-    for target in targets:
-        path = target.resolve()
+        resolved[path] = None
+    for path in resolved:
         for parent in path.parents:
             if parent in resolved:
                 raise SVXInheritanceError(f"generated output paths conflict: {path} and {parent}")
+    support_dir = sv_dir()
     protected_inputs = {*consumed, *getattr(args, '_generation_imports', {}),
-                        sv_dir() / 'svx_accessors.svh', sv_dir() / 'svx_inheritance.sv',
-                        sv_dir() / 'svx_ref_service.sv',
+                        support_dir / 'svx_accessors.svh', support_dir / 'svx_inheritance.sv',
+                        support_dir / 'svx_ref_service.sv',
+                        support_dir / 'svx_ref_slots.sv', support_dir / 'svx_ref_sequences.sv',
                         *getattr(args, '_discovery_sources', ()),
                         Path(args.manifest).resolve(), *(() if direct else _sv_source_dependencies(args)),
                         *args._sv_build_configuration.inputs,
                         *(Path(p).resolve() for p in args._excluded_sv_sources),
                         *python_dependencies}
-    removable = []
-    if args.python_out:
-        removable.extend(obsolete_generated_sources(
-            Path(args.python_out), python_sources, ".svx-generated-python.json"))
-    if stage_sources is not None:
-        removable.extend(obsolete_generated_sources(
-            stage_root, stage_sources, ".svx-generated-sv.json"))
+    removable = [*python_obsolete, *stage_obsolete]
     from .generated_ownership import protect_manual_edits
     expected_sources = dict(sv_outputs)
     if args.python_out:
@@ -705,14 +708,15 @@ def _generate_inheritance(args: argparse.Namespace, out: TextIO, consumed: dict,
     if not direct:
         _require_stable_generation_inputs(args, input_root, input_fingerprints, consumed_sources=consumed)
     _export_progress(args, 'Writing generated outputs...')
+    from .inheritance import _publish_generated_sources
     if args.python_out:
-        written = write_generated_sources(python_sources, Path(args.python_out), ".svx-generated-python.json",
-                                          overwrite=getattr(args, 'overwrite_generated', False), protect=protect)
+        written = _publish_generated_sources(python_sources, Path(args.python_out), ".svx-generated-python.json",
+                                            python_obsolete, protect=protect)
         for path in written:
             print(path, file=out)
     if stage_sources is not None:
-        for target in write_generated_sources(stage_sources, stage_root, ".svx-generated-sv.json",
-                                               overwrite=getattr(args, 'overwrite_generated', False), protect=protect):
+        for target in _publish_generated_sources(stage_sources, stage_root, ".svx-generated-sv.json",
+                                                stage_obsolete, protect=protect):
             print(target, file=out)
     else:
         for sv_target, source in sv_outputs.items():
@@ -1006,6 +1010,7 @@ def _generation_inputs(args: argparse.Namespace, root: Path, certified_sources=N
     macro_config = _sv_macro_config(args)
     source_paths = [Path(path).resolve() for path in args.sv_source]
     dependencies = _sv_source_dependencies(args)
+    support_dir = sv_dir()
 
     def relative(path):
         return Path(os.path.relpath(path, root)).as_posix()
@@ -1017,7 +1022,9 @@ def _generation_inputs(args: argparse.Namespace, root: Path, certified_sources=N
         "manifest": file_record(Path(args.manifest).resolve()),
         "sv_sources": [relative(path) for path in source_paths],
         "sv_dependencies": [file_record(path) for path in sorted(dependencies)],
-        "svx_support": [file_record(sv_dir() / name) for name in ('svx_accessors.svh', 'svx_inheritance.sv', 'svx_ref_service.sv')],
+        "svx_support": [file_record(support_dir / name) for name in (
+            'svx_accessors.svh', 'svx_inheritance.sv', 'svx_ref_service.sv',
+            'svx_ref_slots.sv', 'svx_ref_sequences.sv')],
         "sv_predefines": dict(sorted(macro_config["sv_predefines"].items())),
         "sv_undefines": sorted(set(macro_config["sv_undefines"])),
         "sv_include_dirs": [relative(Path(path).resolve()) for path in macro_config["sv_include_dirs"]],
@@ -1340,6 +1347,7 @@ def _export_uncached(args: argparse.Namespace, out: TextIO) -> int:
     manifest_path = root / 'inheritance.json'
     direct = not (getattr(args, 'audit', False) or args.incremental)
     discovery = argparse.Namespace(**vars(args))
+    discovery._retain_export_model = True
     discovery.out = str(manifest_path)
     _export_progress(args, 'Reading project filelists, defines and include paths...')
     macro_config = _sv_macro_config(discovery)
@@ -1380,25 +1388,29 @@ def _export_uncached(args: argparse.Namespace, out: TextIO) -> int:
             raise SVXInheritanceError(f'generated manifest is stale: {manifest_path}')
     else:
         _cmd_inheritance_manifest(discovery, StringIO())
-        manifest = load_manifest(manifest_path)
+        manifest = discovery._export_discovery_result[0]
     integrated = args.integrated or any(source.source_scope is not None for target in manifest.classes
                                         for source in (*target.base_lineage, target))
-    generation = build_parser().parse_args([
-        'inheritance-gen', '--manifest', str(manifest_path),
-        '--python-out', str(root / 'python'),
-        *(['--sv-integrated-dir', str(root / 'sv')] if integrated else
-          ['--sv-output-dir', str(root)]),
-        *([] if direct else ['--artifact-manifest', str(root / 'artifacts.json')]),
-        *(['--use-type-reference'] if args.use_type_reference else []),
-        *(['--check'] if args.check else []),
-        *(['--overwrite-generated'] if getattr(args, 'overwrite_generated', False) else []),
-        *(['--protect-generated'] if getattr(args, 'protect_generated', False) else []),
-    ])
+    generation = argparse.Namespace(
+        manifest=str(manifest_path),
+        python_out=str(root / 'python'),
+        sv_out=None,
+        sv_stage_dir=None,
+        sv_integrated_dir=str(root / 'sv') if integrated else None,
+        sv_output_dir=None if integrated else str(root),
+        artifact_manifest=None if direct else str(root / 'artifacts.json'),
+        use_type_reference=args.use_type_reference,
+        check=args.check,
+        overwrite_generated=getattr(args, 'overwrite_generated', False),
+        protect_generated=getattr(args, 'protect_generated', False),
+    )
     for name in ('sv_source', 'sv_filelist', 'sv_relative_filelist', 'sv_build_command',
                  'sv_build_directory', 'sv_include_dir', 'sv_compilation_unit',
                  'sv_define', 'sv_undefine', 'sv_elaboration', 'exclude_source', 'python_source'):
         setattr(generation, name, getattr(discovery if direct else args, name))
     generation._export_progress = getattr(args, '_export_progress', None)
+    if not direct:
+        generation._export_discovery_result = discovery._export_discovery_result
     if direct:
         from .inheritance import call_record_generation
         from .sv_codegen_mode import type_reference_mode
@@ -1617,6 +1629,8 @@ def _discover_inheritance_manifest(args: argparse.Namespace, out: TextIO) -> int
                 'matching manifest and bridge files retain their timestamps')
     else:
         write_text_atomic_group({evidence: record_text, target: text})
+    if getattr(args, '_retain_export_model', False):
+        args._export_discovery_result = (manifest, text)
     print(target, file=out)
     return 0
 

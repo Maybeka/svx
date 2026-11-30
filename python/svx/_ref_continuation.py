@@ -10,7 +10,7 @@ from typing import Any, Callable
 
 import svtypes
 
-from .errors import SVXInheritanceError
+from .errors import SVXCancellationError, SVXInheritanceError
 from ._fixed_slot_borrow import FixedSlotBorrows
 
 
@@ -64,14 +64,14 @@ class RefOperation:
     payload: bytes | None = None
 
     def encode(self):
-        from .field_storage import _field_operation_wire, _path_wire
+        from .field_storage import _field_operation_wire
 
         operation = getattr(self.operation, 'value', self.operation)
         if operation in _REF_CONTROL_CODES:
-            envelope = bytearray(_field_operation_wire(_path_wire(self.path), 'read', self.payload))
+            envelope = bytearray(_field_operation_wire(self.path, 'read', self.payload))
             envelope[5] = _REF_CONTROL_CODES[operation]
             return bytes(envelope)
-        return _field_operation_wire(_path_wire(self.path), operation, self.payload)
+        return _field_operation_wire(self.path, operation, self.payload)
 
 
 @dataclass(frozen=True)
@@ -211,6 +211,9 @@ class RefFrame(FixedSlotBorrows):
             self._check_access()
         self._requests.put(request)
         reply = self._replies.get()
+        if isinstance(request, _ProjectedTask) and isinstance(reply, _FrameStopped):
+            reply = SVXCancellationError('SVX execution cancelled')
+            self._stop_errors.append(reply)
         if isinstance(reply, BaseException):
             raise reply
         return reply
@@ -449,7 +452,7 @@ class RefFrame(FixedSlotBorrows):
                 self._worker.join()
                 if isinstance(result, _FrameStopped):
                     self._stop_errors.append(result)
-                if isinstance(result, BaseException) and not isinstance(result, _FrameStopped):
+                if isinstance(result, BaseException) and not any(result is stop for stop in self._stop_errors):
                     raise result
         finally:
             # Internal stop signals are not exposed as user exceptions. Their

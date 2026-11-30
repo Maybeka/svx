@@ -19,11 +19,10 @@ from .inheritance import (
     _python_root_artifact_portions, _python_root_construction_plan,
     _emit_planned_python_root_sv_projection,
     _emit_sv_external_handle_adapters, _manifest_handle_bindings, _handle_adapter_name,
-    projection_plans, emit_sv_mirrors,
+    projection_plans, emit_sv_mirrors, emit_sv_export_bridge, _export_startup_source,
 )
 from .sv_scan import _pyslang, _source_class_name, _python_proxy_id
 from .sv_source_options import _source_parse_options
-from .export_timing import phase
 
 
 def _startup_registrations(package, *, owner=None):
@@ -37,31 +36,6 @@ def _startup_registrations(package, *, owner=None):
             if expression is not None and str(expression.kind) == 'SyntaxKind.NewClassExpression':
                 registrations.append(f'    {owner or package.header.name.valueText}::{declarator.name.valueText} = {str(expression).strip()};')
     return registrations
-
-
-def _export_startup_source(registrations, metadata):
-    if not registrations:
-        return ''
-    if metadata is not None:
-        metadata['systemverilog_startup'] = 'svx_exports_pkg::initialize'
-    return '\n'.join([
-        '', '// Explicit direct-export startup; call after svx_init and before Python entry.',
-        'package svx_exports_pkg;',
-        '  function automatic void initialize();',
-        '    static bit initialized = 0;',
-        '    if (initialized) return;',
-        *registrations,
-        '    initialized = 1;',
-        '  endfunction',
-        'endpackage : svx_exports_pkg', ''])
-
-
-def emit_sv_export_bridge(manifest: Manifest, *, metadata=None) -> str:
-    """Make direct-export registration explicit across separately analyzed units."""
-    registrations = []
-    bridge = emit_sv_mirrors(manifest, startup_registrations=registrations)
-    with phase('SV export startup assembly'):
-        return bridge + _export_startup_source(registrations, metadata)
 
 
 def integrated_source_paths(sources, *, compilation_unit=False):

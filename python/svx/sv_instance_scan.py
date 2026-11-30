@@ -34,7 +34,7 @@ def _key(paths, parse_options, compilation_unit):
 
 def active_instance_analysis(paths, parse_options=None, compilation_unit=False):
     state = _instances.get()
-    return state.get(_key(paths, parse_options, compilation_unit)) if state is not None else None
+    return state.get(_key(paths, parse_options, compilation_unit)) if state else None
 
 
 def active_instance_facts(paths, parse_options=None, compilation_unit=False):
@@ -196,6 +196,12 @@ def needs_instance_analysis(paths, patterns, *, parse_options=None, compilation_
     if any(pattern.startswith('sv://instance/') or '.' in pattern for pattern in patterns):
         return True
     if not patterns:
+        return False
+    # Exact package/$unit class names cannot select an instance-owned class.
+    # Keep inventory discovery for short names and patterns (including character
+    # classes whose spelling happens to contain namespace punctuation).
+    if all('::' in pattern and not any(char in pattern for char in '*?[')
+           for pattern in patterns):
         return False
     from fnmatch import fnmatchcase
     from .sv_inventory import declaration_inventory

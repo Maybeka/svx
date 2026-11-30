@@ -1,4 +1,5 @@
 import struct
+import re
 from contextlib import contextmanager
 
 import pytest
@@ -157,8 +158,8 @@ def test_native_lease_adapter_reuses_typed_business_entry_and_preserves_const():
     method = Method('sv://lease/Sink#observe', 'observe', (Parameter('value', binding, 'const ref'),),
                     None, None, 'function', False, False, False, ref_receiver_id='_svx__ref_observe_0')
     text = '\n'.join(_emit_sv_ref_slot_types(method, '_svx__core_observe'))
-    assert 'implements _svx__const_ref_value_call#(' in text
-    assert 'virtual task _svx__run_const(const ref ' in text
+    assert '_svx__const_ref_single_function#(_svx__core_observe_lease_state,' in text
+    assert 'localparam string _svx__argument_name = "value";' in text
     assert 'receiver._svx__ref_call_observe_0(request, ok, response, error, _svx__arg_0);' in text
     assert 'this.observe(' not in text and 'super.observe(' not in text
     assert '_svx__ref_native_calls::factories["sv://lease/Sink#observe"]' in text
@@ -210,5 +211,207 @@ def test_heterogeneous_lease_binding_uses_stages_not_argument_combinations(count
                     None, None, 'task', False, False, False, ref_receiver_id='_svx__ref_mixed_0')
     text = '\n'.join(emit_lease_calls(method, '_svx__core_mixed',
                                      tuple(f'Arg{i}Type' for i in range(count))))
-    assert text.count('task _svx__bind_') == 2 * (count + 1)
-    assert text.count('receiver._svx__ref_call_mixed_0(') == 2
+    assert text.count('task _svx__bind_') == 2 * count
+    assert text.count('task _svx__invoke(') == 1
+    assert text.count('receiver._svx__ref_call_mixed_0(') == 1
+
+
+@pytest.mark.parametrize('timing', ['function', 'task'])
+def test_lease_terminal_is_shared_between_const_and_mutable_selection(timing):
+    from svx.inheritance import Method, Parameter, _type_binding
+    from svx.ref_leases import emit_lease_calls
+
+    binding = _type_binding(_svtypes_binding(svtypes.Int, where='terminal'), 'terminal', allow_void=False)
+    method = Method('sv://lease/Sink#mixed', 'mixed',
+                    (Parameter('first', binding, 'ref'), Parameter('second', binding, 'const ref')),
+                    None, None, timing, False, False, False, ref_receiver_id='_svx__ref_mixed_0')
+    text = '\n'.join(emit_lease_calls(method, '_svx__core_mixed', ('First', 'Second')))
+    kind = 'function void' if timing == 'function' else 'task'
+    assert text.count(f'{kind} _svx__invoke(') == 1
+    assert f'{kind} _svx__invoke(ref First _svx__arg_0, const ref Second _svx__arg_1);' in text
+    assert text.count('receiver._svx__ref_call_mixed_0(') == 1
+    assert f'{kind} _svx__bind_2(' not in text
+    assert f'{kind} _svx__bind_const_2(' not in text
+    assert '_svx__invoke(_svx__arg_0, value);' in text
+    assert '_svx__invoke(_svx__arg_0, _svx__slot_1.value);' in text
+    assert '_svx__invoke(value,' not in text
+
+
+@pytest.mark.parametrize('timing', ['function', 'task'])
+def test_const_and_mutable_lease_share_preparation_but_keep_permissions(timing):
+    from svx.inheritance import Method, Parameter, _type_binding
+    from svx.ref_leases import emit_lease_calls
+
+    binding = _type_binding(_svtypes_binding(svtypes.Int, where='prepare'), 'prepare', allow_void=False)
+    method = Method('sv://lease/Sink#mixed', 'mixed',
+                    (Parameter('first', binding, 'ref'), Parameter('second', binding, 'const ref')),
+                    None, None, timing, False, False, False, ref_receiver_id='_svx__ref_mixed_0')
+    text = '\n'.join(emit_lease_calls(method, '_svx__core_mixed', ('First', 'Second')))
+    assert text.count('function bit _svx__prepare(') == 1
+    assert '_svx__prepare_const' not in text
+    assert 'if (!_svx__prepare(0)) return;' in text
+    assert 'if (!_svx__prepare(1)) return;' in text
+    assert 'if (_svx__readonly && ref_ids[0] == 0)' in text
+    assert '_svx__readonly && ref_ids[1]' not in text
+    assert text.count('if (_svx__has_roots())') == 1
+    assert text.count('$cast(_svx__slot_0,') == 1
+    assert text.count('$cast(_svx__slot_1,') == 1
+    assert text.count('incompatible or retired native Ref slot') == 2
+    if timing == 'function':
+        assert 'if (!_svx__without_held_actual() || !_svx__prepare(0)) return;' in text
+
+
+@pytest.mark.parametrize('timing', ['function', 'task'])
+@pytest.mark.parametrize('directions,tail', [
+    (('ref', 'const ref', 'const ref'), 1),
+    (('const ref', 'ref', 'const ref'), 2),
+    (('const ref', 'const ref', 'ref'), 3),
+])
+def test_held_binding_reuses_const_tail_only_after_last_mutable_formal(timing, directions, tail):
+    from svx.inheritance import Method, Parameter, _type_binding
+    from svx.ref_leases import emit_lease_calls
+
+    binding = _type_binding(_svtypes_binding(svtypes.Int, where='tail'), 'tail', allow_void=False)
+    method = Method('sv://lease/Sink#mixed', 'mixed',
+                    tuple(Parameter(f'arg_{i}', binding, direction) for i, direction in enumerate(directions)),
+                    None, None, timing, False, False, False, ref_receiver_id='_svx__ref_mixed_0')
+    text = '\n'.join(emit_lease_calls(method, '_svx__core_mixed', ('First', 'Second', 'Third')))
+    kind = 'function void' if timing == 'function' else 'task'
+    for depth in range(3):
+        assert (f'{kind} _svx__bind_{depth}(' in text) == (depth < tail)
+        assert f'{kind} _svx__bind_const_{depth}(const ref First value' in text
+    if tail < 3:
+        arguments = ', '.join(f'_svx__arg_{i}' for i in range(tail - 1))
+        prefix = 'value, ' + (arguments + ', ' if arguments else '')
+        assert f'_svx__bind_const_{tail}({prefix}value);' in text
+
+
+@pytest.mark.parametrize('timing', ['function', 'task'])
+def test_const_tail_can_keep_other_typed_mutable_arguments(timing):
+    from svx.inheritance import Method, Parameter, _type_binding
+    from svx.ref_leases import _emit_adapter
+
+    integer, string = tuple(_type_binding(_svtypes_binding(kind, where='tail'), 'tail', allow_void=False)
+                            for kind in (svtypes.Int, svtypes.String))
+    method = Method('sv://lease/Sink#mixed', 'mixed',
+                    (Parameter('first', integer, 'ref'), Parameter('alias', integer, 'const ref'),
+                     Parameter('note', string, 'ref')),
+                    None, None, timing, False, False, False, ref_receiver_id='_svx__ref_mixed_0')
+    text = '\n'.join(_emit_adapter(method, '_svx__call', ('First', 'Alias', 'Note'), (0, 1)))
+    kind = 'function void' if timing == 'function' else 'task'
+    assert f'{kind} _svx__bind_1(' not in text
+    assert f'{kind} _svx__bind_2(' not in text
+    assert f'{kind} _svx__bind_const_2(const ref First value, ref First _svx__arg_0, const ref Alias _svx__arg_1)' in text
+    assert '_svx__invoke(_svx__arg_0, _svx__arg_1, value)' not in text
+
+
+@pytest.mark.parametrize('timing', ['function', 'task'])
+@pytest.mark.parametrize('count', [2, 4])
+def test_distinct_held_types_inherit_one_state_and_direct_native_call(timing, count):
+    from svx.inheritance import Method, Parameter, _type_binding
+    from svx.ref_leases import emit_lease_calls
+
+    kinds = (svtypes.Int, svtypes.String, svtypes.Bit[9], svtypes.Array[svtypes.Int, 3])[:count]
+    parameters = tuple(Parameter(f'arg_{i}', _type_binding(_svtypes_binding(kind, where='state'),
+                                                         'state', allow_void=False), 'ref')
+                       for i, kind in enumerate(kinds))
+    method = Method('sv://lease/Sink#mixed', 'mixed', parameters, None, None,
+                    timing, False, False, False, ref_receiver_id='_svx__ref_mixed_0')
+    text = '\n'.join(emit_lease_calls(method, '_svx__core_mixed',
+                                     tuple(f'Arg{i}Type' for i in range(count))))
+    assert text.count('virtual class _svx__core_mixed_lease_call extends _svx__ref_native_call;') == 1
+    assert text.count('extends _svx__core_mixed_lease_call implements') == count
+    from svx.ref_roots import receiver_type
+    assert text.count(receiver_type(method) + ' receiver;') == 1
+    for index in range(count):
+        assert text.count(f'_svx__typed_ref_slot#(Arg{index}Type) _svx__slot_{index};') == 1
+        assert text.count(f'Arg{index}Type _svx__placeholder_{index};') == 1
+    kind = 'function void' if timing == 'function' else 'task'
+    assert text.count(f'{kind} _svx__invoke(') == 1
+    assert text.count('receiver._svx__ref_call_mixed_0(') == 1
+    factory = text.split('class _svx__core_mixed_lease_factory', 1)[1]
+    assert factory.count('selected = new();') == count
+    assert factory.count('invocation = selected;') == count
+    assert factory.count('compatible = $cast(invocation.receiver, receiver);') == 1
+    assert factory.count('invocation.target = receiver;') == 1
+    assert factory.count('invocation.method_id = "sv://lease/Sink#mixed";') == 1
+    assert factory.index('default: return null;') < factory.index('invocation.method_id =')
+    for index in range(count):
+        assert (f'{index}: begin\n'
+                f'            _svx__core_mixed_lease_call_{index} selected = new();\n'
+                '            invocation = selected;\n'
+                '          end') in factory
+    assert text.count('function bit _svx__prepare(') == 1
+    assert text.count('if (_svx__has_roots())') == 1
+    for index in range(count):
+        assert f'_svx__prepare({index}, 0)' in text
+        assert text.count(f'$cast(_svx__slot_{index},') == 1
+
+
+@pytest.mark.parametrize('timing', ['function', 'task'])
+def test_shared_preparation_keeps_native_group_and_const_permissions(timing):
+    from svx.inheritance import Method, Parameter, _type_binding
+    from svx.ref_leases import emit_lease_calls
+
+    bindings = tuple(_type_binding(_svtypes_binding(kind, where='prepare'), 'prepare', allow_void=False)
+                     for kind in (svtypes.Int, svtypes.String))
+    method = Method('sv://lease/Sink#mixed', 'mixed',
+                    tuple(Parameter(f'arg_{i}', bindings[i // 2], 'ref' if i % 2 == 0 else 'const ref')
+                          for i in range(4)), None, None, timing, False, False, False,
+                    ref_receiver_id='_svx__ref_mixed_0')
+    text = '\n'.join(emit_lease_calls(method, '_svx__core_mixed', ('A', 'B', 'C', 'D')))
+    assert text.count('function bit _svx__prepare(') == 1
+    for group in range(2):
+        for readonly in range(2):
+            assert f'_svx__prepare({group}, {readonly})' in text
+    for index in range(4):
+        condition = f'_svx__held_group != {index // 2}'
+        if index % 2 == 0:
+            condition += ' || _svx__readonly'
+        assert f'if (({condition}) && ref_ids[{index}] == 0)' in text
+        assert text.count(f'$cast(_svx__slot_{index},') == 1
+
+
+@pytest.mark.parametrize('timing', ['function', 'task'])
+@pytest.mark.parametrize('order,start', [((0, 1, 2), 2), ((0, 1, 0, 2), 3),
+                                        ((0, 1, 2, 0), 3), ((0, 1, 2, 3), 2)])
+def test_binding_suffix_is_shared_only_after_two_groups_finish(timing, order, start):
+    from svx.inheritance import Method, Parameter, _type_binding
+    from svx.ref_leases import emit_lease_calls
+
+    bindings = tuple(_type_binding(_svtypes_binding(kind, where='suffix'), 'suffix', allow_void=False)
+                     for kind in (svtypes.Int, svtypes.String, svtypes.Bit[9], svtypes.Bit[10]))
+    method = Method('sv://lease/Sink#mixed', 'mixed',
+                    tuple(Parameter(f'arg_{i}', bindings[group], 'ref') for i, group in enumerate(order)),
+                    None, None, timing, False, False, False, ref_receiver_id='_svx__ref_mixed_0')
+    aliases = tuple(f'Arg{i}' for i in range(len(order)))
+    text = '\n'.join(emit_lease_calls(method, '_svx__core_mixed', aliases))
+    kind = 'function void' if timing == 'function' else 'task'
+    expected = sum(max(start, max(i for i, group in enumerate(order) if group == current) + 1)
+                   for current in set(order))
+    assert len(re.findall(r'\b(?:function void|task) _svx__bind_\d+\(', text)) == expected
+    for depth in range(len(order)):
+        assert (f'{kind} _svx__bind_suffix_{depth}(' in text) == (depth >= start)
+        if depth >= start:
+            prototype = ', '.join(f'ref Arg{i} _svx__arg_{i}' for i in range(depth))
+            assert f'{kind} _svx__bind_suffix_{depth}({prototype});' in text
+    assert text.count('receiver._svx__ref_call_mixed_0(') == 1
+
+
+@pytest.mark.parametrize('timing', ['function', 'task'])
+def test_shared_suffix_keeps_const_prefix_and_selected_held_alias(timing):
+    from svx.inheritance import Method, Parameter, _type_binding
+    from svx.ref_leases import emit_lease_calls
+
+    bindings = tuple(_type_binding(_svtypes_binding(kind, where='suffix'), 'suffix', allow_void=False)
+                     for kind in (svtypes.Int, svtypes.String, svtypes.Bit[8]))
+    parameters = tuple(Parameter(f'arg_{i}', bindings[group], direction) for i, (group, direction)
+                       in enumerate(((0, 'ref'), (0, 'const ref'), (1, 'ref'),
+                                     (2, 'ref'), (1, 'const ref'))))
+    method = Method('sv://lease/Sink#mixed', 'mixed', parameters, None, None, timing,
+                    False, False, False, ref_receiver_id='_svx__ref_mixed_0')
+    text = '\n'.join(emit_lease_calls(method, '_svx__core_mixed', ('A', 'B', 'C', 'D', 'E')))
+    kind = 'function void' if timing == 'function' else 'task'
+    assert f'{kind} _svx__bind_suffix_4(ref A _svx__arg_0, const ref B _svx__arg_1, ref C _svx__arg_2, ref D _svx__arg_3);' in text
+    assert '_svx__bind_suffix_4(_svx__arg_0, _svx__arg_1, _svx__arg_2, value);' in text
+    assert '_svx__bind_const_1(value, value);' in text

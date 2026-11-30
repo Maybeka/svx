@@ -139,7 +139,7 @@ def _reference_schema_typedefs(schema, name, *, native):
     return [f'typedef {svtypes.sv_type_expression(codec)} {name};']
 
 
-def _convert_native_reference(schema, source, target, *, encode, where, depth=0):
+def _convert_native_reference(schema, source, target, *, encode, where, depth=0, where_expression=None):
     import json
     from .sv_scan import _source_class_selector
 
@@ -153,7 +153,7 @@ def _convert_native_reference(schema, source, target, *, encode, where, depth=0)
         if encode:
             return [f'{prefix}{target} = {adapter}::encode({source});']
         return [f'{prefix}if (!{adapter}::decode({source}, {target}, error))',
-                f'{prefix}  svx_pkg::svx_fatal_svx({json.dumps(where)}, error);']
+                f'{prefix}  svx_pkg::svx_fatal_svx({where_expression if where_expression is not None else json.dumps(where)}, error);']
     index = f'svx_index_{depth}'
     lines = []
     if kind == 'dyn_array':
@@ -172,7 +172,8 @@ def _convert_native_reference(schema, source, target, *, encode, where, depth=0)
         lines.extend([*(f'{prefix}  {line}' for line in declarations),
                       f'{prefix}  {name} {destination};'])
     lines.extend(_convert_native_reference(element, f'{source}[{index}]', destination,
-                                           encode=encode, where=where, depth=depth + 1))
+                                           encode=encode, where=where, depth=depth + 1,
+                                           where_expression=where_expression))
     if kind == 'queue':
         lines.append(f'{prefix}  {target}.push_back({destination});')
     lines.append(prefix + 'end')

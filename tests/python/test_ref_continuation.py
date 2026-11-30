@@ -496,13 +496,13 @@ def test_ref_frame_inherits_function_context_without_leaking_it_to_caller():
 
 
 def test_ref_operation_reuses_existing_field_envelope_with_leaf_payload():
-    from svx.field_storage import _field_operation_wire, _path_wire
+    from svx.field_storage import _field_operation_wire
 
     path = svtypes.FieldPath().member('words').index(2)
     payload = svtypes.Int().pack(7)
     operation = RefOperation('packet', svtypes.FieldDescriptor(svtypes.Int()), path,
                              svtypes.FieldOperation.SET, payload)
-    assert operation.encode() == _field_operation_wire(_path_wire(path), 'set', payload)
+    assert operation.encode() == _field_operation_wire(path, 'set', payload)
 
 
 def test_ref_calls_serialize_read_and_completion_and_retire_identity():
@@ -739,3 +739,35 @@ def test_cancel_invalidates_ref_before_user_finally_can_suspend_again():
     frame.close()
     assert observed == ['closed']
     assert not frame._worker.is_alive()
+
+
+@pytest.mark.parametrize('cleanup_fails', [False, True])
+def test_projected_task_reports_cancellation_without_reopening_retired_frame(cleanup_fails):
+    from svx._ref_continuation import _FrameStopped, _ProjectedTask
+    from svx.errors import SVXCancellationError
+
+    observed = []
+
+    def callback(_slots):
+        try:
+            frame.invoke_sv_task(1, 'sv://Driver#run', b'')
+        except SVXCancellationError as cancelled:
+            observed.append(cancelled)
+            with pytest.raises(_FrameStopped):
+                frame.invoke_sv_task(1, 'sv://Driver#restart', b'')
+            if cleanup_fails:
+                raise ValueError('cleanup failed') from cancelled
+            raise
+        else:
+            pytest.fail('cancelled task returned normally')
+
+    frame = RefFrame(callback, {})
+    assert isinstance(frame.advance(), _ProjectedTask)
+    if cleanup_fails:
+        with pytest.raises(ValueError, match='cleanup failed'):
+            frame.close()
+    else:
+        frame.close()
+    assert len(observed) == 1
+    assert type(observed[0]) is SVXCancellationError
+    assert frame.closed and not frame._worker.is_alive()

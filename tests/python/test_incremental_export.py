@@ -207,11 +207,12 @@ def test_changed_framework_fingerprint_does_not_reuse_cache(project, monkeypatch
     assert 'framework changed' in run(args)
 
 
-def test_framework_fingerprint_tracks_ref_service_support(monkeypatch):
+@pytest.mark.parametrize('filename', ['svx_ref_service.sv', 'svx_ref_slots.sv', 'svx_ref_sequences.sv'])
+def test_framework_fingerprint_tracks_ref_service_support(monkeypatch, filename):
     import svx.export_cache as cache
     from svx.cli import sv_dir
 
-    support = sv_dir() / 'svx_ref_service.sv'
+    support = sv_dir() / filename
     observed = []
     revision = ['before']
 

@@ -186,10 +186,11 @@ def test_repeated_patterns_are_deterministic_and_deduplicated(project):
     assert [item.symbol for item in manifest.classes] == ['drivers::Driver']
 
 
-def test_member_selection_handles_inherited_methods_without_exporting_fields(project):
+@pytest.mark.parametrize('selector', ['status', '*::*.sta?us'])
+def test_member_selection_handles_inherited_methods_without_exporting_fields(project, selector):
     source, _ = project
     manifest = manifest_from_declarations(
-        sv_source_files=[source], sv_class_targets=['drivers::Driver'], sv_member_targets=['status'])
+        sv_source_files=[source], sv_class_targets=['drivers::Driver'], sv_member_targets=[selector])
     target = manifest.classes[0]
     assert [method.name for method in target.methods] == ['status']
     assert [method.name for method in target.base_lineage[0].methods] == ['status']

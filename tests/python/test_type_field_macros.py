@@ -1,6 +1,8 @@
 from io import StringIO
 import re
 
+import pytest
+
 from svx.cli import main
 
 
@@ -63,20 +65,27 @@ def test_field_macro_expansion_can_be_parsed_with_explicit_types(tmp_path):
     _check_source_diagnostics(tree, 'type field macro expansion')
 
 
-def test_record_api_avoids_original_parameter_names(tmp_path):
+@pytest.mark.parametrize('direction', ['output', 'inout'])
+def test_record_api_avoids_original_parameter_names(tmp_path, direction):
     source = tmp_path / 'names.sv'
     source.write_text('''package names; class Driver;
-      function void run(input int decode, output int encode, output int from_request);
+      function void run(input int decode, output int encode, DIRECTION int from_request);
         encode = decode; from_request = decode + 1;
       endfunction
-    endclass endpackage''', encoding='utf-8')
+    endclass endpackage'''.replace('DIRECTION', direction), encoding='utf-8')
     output = tmp_path / 'generated'
     assert main(['export', '--package', 'names', '--sv-source', str(source),
                  '--out', str(output)], out=StringIO()) == 0
     core = (output / 'mirrors.sv').read_text(encoding='utf-8')
     records = (output / 'support/mirrors_call_records.svh').read_text(encoding='utf-8')
     assert '::_svx__decode(request);' in core
-    assert '::_svx__from_request(req);' in core
+    if direction == 'inout':
+        assert '::_svx__from_request(req);' in core
+        assert 'value.from_request = request.from_request;' in records
+    else:
+        assert '::_svx__from_request(req);' not in core
+        assert 'rsp = new();' in core
+        assert ' _svx__from_request(input ' not in records
     assert 'rsp._svx__encode();' in core
     assert 'super.run(req.decode, rsp.encode, rsp.from_request);' in core
     assert 'function chandle _svx__encode();' in records

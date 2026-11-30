@@ -66,6 +66,19 @@ def test_cached_matching_does_not_merge_distinct_enum_types(tmp_path):
         scan.validate_sv_declarations([{'symbol': 'p::A', 'methods': methods}], [source])
 
 
+def test_signature_probe_shares_closed_types_but_not_expressions_or_contexts():
+    checks = [('method', 'f', arg, kind, '') for arg, kind in (
+        (0, 'p::T'), (1, 'p::T'), (None, 'p::T'), (None, 'p::T'),
+        (2, 'bit [7:0]'), (3, 'bit [7:0]'))]
+    methods = '\n'.join(scan._signature_probe_methods(checks))
+    assert 'check_0(' in methods and 'check_2(' in methods
+    assert 'check_1(' not in methods and 'check_3(' not in methods
+    assert 'check_4(' in methods and 'check_5(' in methods
+    assert 'check_1(' in '\n'.join(scan._signature_probe_methods(
+        checks + [('method', 'f', 4, 'type(check_1())', '')]))
+    assert 'check_1(' in '\n'.join(scan._signature_probe_methods(checks, ['typedef check_1 T;']))
+
+
 def test_type_binding_cache_has_no_entry_limit():
     from test_call_execution_plan import spec
     metadata = []

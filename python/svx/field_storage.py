@@ -14,6 +14,8 @@ import json
 import struct
 from typing import Protocol
 
+from svtypes import FieldIndex, FieldKey, FieldMember, FieldPath
+
 from .errors import SVXInheritanceError
 from ._inheritance_diagnostics import inheritance_boundary
 from ._fixed_slot_borrow import FixedSlotBorrows
@@ -42,7 +44,7 @@ class _FieldBorrow:
 
 
 class FieldTransport(Protocol):
-    """Native boundary used by :class:`SVXFieldStorage`."""
+    """Compatibility interface for custom transports; paths are JSON text."""
 
     def read_field(
         self,
@@ -77,11 +79,6 @@ def _descriptor_wire(descriptor: object) -> str:
 def _path_wire(path: object) -> str:
     """Serialize only public SvTypes FieldPath segment data."""
 
-    try:
-        from svtypes import FieldIndex, FieldKey, FieldMember
-    except ImportError as error:  # pragma: no cover - package prerequisite
-        raise SVXInheritanceError("SvTypes external field storage is unavailable") from error
-
     segments = []
     for segment in path:
         if isinstance(segment, FieldMember):
@@ -110,7 +107,7 @@ _FIELD_OPERATION_CODES = {
 }
 
 
-def _field_operation_wire(path: str, operation: str, payload: bytes | None) -> bytes:
+def _field_operation_wire(path: FieldPath, operation: str, payload: bytes | None) -> bytes:
     """Encode an internal, versioned envelope around public SvTypes metadata.
 
     SvTypes remains the value contract: its path segments, operation names and
@@ -119,43 +116,29 @@ def _field_operation_wire(path: str, operation: str, payload: bytes | None) -> b
     generated, concrete SystemVerilog lvalue.
     """
 
-    try:
-        segments = json.loads(path)
-    except json.JSONDecodeError as error:  # pragma: no cover - _path_wire owns input
-        raise SVXInheritanceError("invalid internal SVX field path encoding") from error
     if operation not in _FIELD_OPERATION_CODES:
         raise SVXInheritanceError(f"unsupported SvTypes field operation {operation!r}")
 
     data = bytearray(b"SVXF")
     data.append(1)
     data.append(_FIELD_OPERATION_CODES[operation])
-    data.extend(struct.pack("<I", len(segments)))
-    for segment in segments:
-        kind = segment.get("kind") if isinstance(segment, dict) else None
-        if kind == "member":
-            value = segment.get("name")
-            if not isinstance(value, str):
+    data.extend(struct.pack("<I", len(path)))
+    for segment in path:
+        if isinstance(segment, FieldMember):
+            if not isinstance(segment.name, str):
                 raise SVXInheritanceError("invalid SvTypes member path segment")
-            encoded = value.encode("utf-8")
+            encoded = segment.name.encode("utf-8")
             data.append(1)
-        elif kind == "index":
-            value = segment.get("index")
-            if (not isinstance(value, int) or isinstance(value, bool)
-                    or not 0 <= value < (1 << 64)):
+        elif isinstance(segment, FieldIndex):
+            if not 0 <= segment.index < (1 << 64):
                 raise SVXInheritanceError("invalid SvTypes index path segment")
-            encoded = struct.pack("<Q", value)
+            encoded = struct.pack("<Q", segment.index)
             data.append(2)
-        elif kind == "key":
-            value = segment.get("encoded")
-            if not isinstance(value, str):
-                raise SVXInheritanceError("invalid SvTypes key path segment")
-            try:
-                encoded = base64.b64decode(value, validate=True)
-            except ValueError as error:
-                raise SVXInheritanceError("invalid SvTypes encoded key path segment") from error
+        elif isinstance(segment, FieldKey):
+            encoded = segment.encoded
             data.append(3)
         else:
-            raise SVXInheritanceError("unsupported SvTypes field path segment")
+            raise TypeError(f"unsupported public SvTypes field path segment {type(segment).__name__}")
         data.extend(struct.pack("<I", len(encoded)))
         data.extend(encoded)
     data.append(0 if payload is None else 1)
@@ -167,10 +150,10 @@ def _field_operation_wire(path: str, operation: str, payload: bytes | None) -> b
 
 class _NativeFieldTransport:
     @inheritance_boundary('Python -> SV field read', identity='field_id')
-    def read_field(self, object_id: int, field_id: str, descriptor: str, path: str) -> bytes:
+    def read_field(self, object_id: int, field_id: str, descriptor: str, path: FieldPath) -> bytes:
         from . import _native
 
-        if path != "[]":
+        if path:
             return _native.inheritance_call_sv(
                 object_id,
                 f"{field_id}@svx_field_operation",
@@ -187,13 +170,13 @@ class _NativeFieldTransport:
         object_id: int,
         field_id: str,
         descriptor: str,
-        path: str,
+        path: FieldPath,
         operation: str,
         payload: bytes | None,
     ) -> bytes | None:
         from . import _native
 
-        if path == "[]" and operation == "set":
+        if not path and operation == "set":
             if payload is None:
                 raise SVXInheritanceError("SVX field set requires SvTypes payload bytes")
             _native.inheritance_call_sv(object_id, f"{field_id}@svx_field_set", payload, function=True)
@@ -215,8 +198,8 @@ class SVXFieldStorage(FixedSlotBorrows):
     def __init__(self, transport: FieldTransport | None = None) -> None:
         self._transport = transport or _NativeFieldTransport()
         # The native dispatcher already identifies fields by their generated ID.
-        # Preserve descriptor serialization only for custom transports.
-        self._requires_descriptor = type(self._transport) is not _NativeFieldTransport
+        # Only custom transports require a serialized descriptor and JSON path.
+        self._custom_transport = type(self._transport) is not _NativeFieldTransport
         self._closed = False
         self._borrows = {}
         self._field_borrows = set()
@@ -320,8 +303,8 @@ class SVXFieldStorage(FixedSlotBorrows):
         result = self._transport.read_field(
             binding.object_id,
             binding.field_id,
-            _descriptor_wire(descriptor) if self._requires_descriptor else "",
-            _path_wire(path),
+            _descriptor_wire(descriptor) if self._custom_transport else "",
+            _path_wire(path) if self._custom_transport else path,
         )
         if not isinstance(result, bytes):
             raise SVXInheritanceError("SVX native field read returned non-bytes")
@@ -346,8 +329,8 @@ class SVXFieldStorage(FixedSlotBorrows):
         result = self._transport.write_field(
             binding.object_id,
             binding.field_id,
-            _descriptor_wire(descriptor) if self._requires_descriptor else "",
-            _path_wire(path),
+            _descriptor_wire(descriptor) if self._custom_transport else "",
+            _path_wire(path) if self._custom_transport else path,
             operation_name,
             payload,
         )

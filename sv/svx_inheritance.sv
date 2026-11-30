@@ -779,6 +779,108 @@ import "DPI-C" context function chandle svx_ref_step(
 import "DPI-C" context function void svx_ref_close(
   input longint unsigned identity, output bit ok, output string error
 );
+import "DPI-C" context function void _svx__ref_retire(
+  input longint unsigned identity, output bit ok, output string error
+);
+
+// Only control data lives here; actual refs stay in typed activations.
+class _svx__ref_session #(type State = _svx__ref_function_state);
+  static function void begin_call(ref State state, input longint unsigned object_id,
+      input string callback_id, input string source_method, inout chandle request,
+      input bit function_context);
+    state.done = 0;
+    state.slot = "";
+    state.reply = null;
+    state.response = null;
+    state._svx__source_method = source_method;
+    state.frame = svx_ref_begin(object_id, callback_id, request, function_context, state.ok, state.error);
+    svx_payload_destroy(request);
+    request = null;
+    if (state.ok && !function_context) _svx__ref_service_context::_svx__watch_frame(state.frame);
+  endfunction
+
+  static function bit next_function(ref State state, output svx_field_operation operation);
+    byte unsigned bytes[$];
+    operation = null;
+    if (!state.ok || state.done) return 0;
+    state.response = svx_ref_step(state.frame, state.reply, state.done, state.slot, state.ok, state.error);
+    state.reply = null;
+    if (!state.ok || state.done) return 0;
+    svx_payload_to_byte_queue(state.response, bytes);
+    svx_payload_destroy(state.response);
+    state.response = null;
+    state.ok = svx_field_operation_unpack(bytes, operation, state.error);
+    return state.ok;
+  endfunction
+
+  static function void finish_call(ref State state, input bit function_context);
+    bit cleanup_ok;
+    string cleanup_error;
+    if (!state.ok) begin
+      svx_ref_close(state.frame, cleanup_ok, cleanup_error);
+      if (state.reply != null) svx_payload_destroy(state.reply);
+      state.reply = null;
+    end
+    if (!function_context) _svx__ref_service_context::_svx__unwatch_frame(state.frame);
+  endfunction
+endclass
+
+typedef _svx__ref_session#(_svx__ref_function_state) _svx__ref_function;
+typedef _svx__ref_session#(_svx__ref_task_state) _svx__ref_lease;
+
+// Stateless scalar operations: refs are borrowed only for this function call.
+class _svx__ref_scalar #(type Native = int, type Wire = int,
+                        type Packer = svtypes_pkg::int_packer);
+  static function chandle read(const ref Native value, input svx_field_operation operation,
+      output bit ok, output string error, input int depth = 0);
+    byte unsigned bytes[$];
+    ok = 0;
+    error = "";
+    if (operation.path_kind.size() != depth)
+      error = "unsupported or out-of-range deep field path";
+    else if (operation.code != 0)
+      error = "unsupported deep field operation or missing payload";
+    else begin
+      Packer::pack(value, bytes);
+      ok = 1;
+      return svx_payload_from_byte_queue(bytes, "svx-inheritance", "", "application/x-svx-inheritance");
+    end
+    return null;
+  endfunction
+
+  static function chandle operate(ref Native value, input svx_field_operation operation,
+      output bit ok, output string error, input string source_context, input int depth = 0);
+    byte unsigned bytes[$];
+    Wire wire_value;
+    int offset = 0;
+    ok = 0;
+    error = "";
+    if (operation.path_kind.size() != depth)
+      error = "unsupported or out-of-range deep field path";
+    else if (operation.code == 0) begin
+      Packer::pack(value, bytes);
+      ok = 1;
+    end else if (operation.code == 1 && operation.has_payload) begin
+      Packer::unpack(wire_value, operation.payload, offset);
+      svx_require_unpacked_all(source_context, "field write", "field leaf", offset, operation.payload.size());
+      value = wire_value;
+      ok = 1;
+    end else error = "unsupported deep field operation or missing payload";
+    if (!ok) return null;
+    return svx_payload_from_byte_queue(bytes, "svx-inheritance", "", "application/x-svx-inheritance");
+  endfunction
+
+  static function void decode_into(ref Native value, ref byte unsigned payload[$], input string source_context,
+      input string stage, input string item);
+    Wire wire_value;
+    int offset = 0;
+    Packer::unpack(wire_value, payload, offset);
+    svx_require_unpacked_all(source_context, stage, item, offset, payload.size());
+    value = wire_value;
+  endfunction
+endclass
+
+`include "sv/svx_ref_sequences.sv"
 
 import "DPI-C" context svx_ref_step_task = task _svx__ref_step_native(
   input longint unsigned identity, input chandle reply,

@@ -20,6 +20,8 @@ module ref_function_field_tb;
   WorkerFactory#(ConcreteFieldWorker) factory;
   int count, result, total;
   string note;
+  int named_count;
+  string named_note;
   initial begin
     svx_init(); factory = new(); svx_load("tests.integration.ref_function_field_entry");
     svx_start("ref-function-field.prepare");
@@ -32,6 +34,12 @@ module ref_function_field_tb;
     if (result != 27 || count != 8 || note != "start-native" || owner.words.size() != 0 ||
         driver.stored[1] != 77 || owner.names[0] != "replacement")
       $fatal(1, "function field capture lost identity, roots or exception writes");
+    named_count = 11; named_note = "named";
+    result = driver.work_named(named_count, named_note);
+    if (result != 13 || named_count != 13 || named_note != "named-forwarded" ||
+        count != 8 || note != "start-native")
+      $fatal(1, "parameter-name sharing lost independent original Ref variables");
+    $display("REF_FUNCTION_FIELD_PARAMETER_NAMES_PASS");
     owner.words = '{10, 20, 30}; words = '{1, 2, 3}; count = 7; note = "again";
     result = driver.roots(words, count, note);
     if (result != 27 || count != 8 || note != "again-native" || words.size() != 3 ||
@@ -110,6 +118,10 @@ module ref_function_field_tb;
     if (Hooks::rooted(count) != 35 || count != 8 || owner.words[1] != 27)
       $fatal(1, "static Ref function lost external field or original root");
     $display("REF_FUNCTION_FIELD_STATIC_ROOT_PASS");
+    owner.words = '{10, 20, 30}; count = 7;
+    if (Hooks::rooted_again(count) != 35 || count != 8 || owner.words[1] != 27)
+      $fatal(1, "shared static controller lost external field or original root");
+    $display("REF_FUNCTION_FIELD_SHARED_STATIC_CONTROLLER_PASS");
     owner.words = '{10, 20, 30}; words = '{1, 2, 3}; count = 7;
     if (Hooks::rooted_words(words, count) != 35 || count != 8 || owner.words[1] != 27 ||
         words.size() != 3 || words[0] != 1 || words[2] != 3)

@@ -24,7 +24,7 @@ class Failed(Derived):
         except ValueError:
             assert self.observed_value() == seed
             assert self.own_value.value == 1000
-            failed.append((self, self.count, self.child_value))
+            failed.append(self)
             svx.publish_object('python_root_outer.failed', self)
             raise
 
@@ -38,13 +38,13 @@ def run():
             assert str(error) == 'derived initializer failed after C construction'
         else:
             raise AssertionError('failed Python-root outer initializer returned')
-    assert len({entry[0]._svx_remote_object_id for entry in failed}) == 2
-    for value, *fields in failed:
+    assert len({entry._svx_remote_object_id for entry in failed}) == 2
+    for value in failed:
         assert constructed_roots.count(value) == 1
         assert _native.inheritance_get(value._svx_remote_object_id) is None
-        for field in fields:
+        for name in ('count', 'child_value'):
             try:
-                _ = field.value
+                _ = getattr(value, name).value
             except ExternalStorageError:
                 pass
             else:

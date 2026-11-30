@@ -1,6 +1,7 @@
 #define PY_SSIZE_T_CLEAN
 #include <Python.h>
 
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -47,6 +48,8 @@ struct RefCallback {
   PyObject *group_capsule = nullptr;
   svx::ProcessGroup *waiting_group = nullptr;
   bool wait_any = false;
+  std::chrono::steady_clock::time_point started;
+  bool retirement_requested = false;
 };
 
 thread_local std::unordered_map<unsigned long long, RefCallback> callbacks;
@@ -133,6 +136,7 @@ static unsigned long long begin_frame(
     unsigned long long object_id, const char *method_id, void *request,
     unsigned char function_context, unsigned char *ok, const char **error,
     svx::PythonProcess *child) {
+  const auto started = std::chrono::steady_clock::now();
   *ok = 0;
   *error = "";
   PythonScope python;
@@ -196,6 +200,7 @@ static unsigned long long begin_frame(
   }
   callbacks.emplace(identity, RefCallback{state, context_id, process, method_id, context, call_frame,
                                         false, false, function_context != 0, child});
+  callbacks.at(identity).started = started;
   *ok = 1;
   return identity;
 }
@@ -355,6 +360,11 @@ extern "C" void *svx_ref_step(unsigned long long identity, void *reply,
   *done = finished != 0;
   *ok = 1;
   if (finished) {
+    if (!callback.child && !callback.method.starts_with("_svx__export:")) {
+      svx::record_inheritance_callback(static_cast<std::uint64_t>(
+          std::chrono::duration_cast<std::chrono::nanoseconds>(
+              std::chrono::steady_clock::now() - callback.started).count()));
+    }
     if (callback.child) callback.child->finish_frame(false, false);
     auto *state = callback.state;
     auto *context = callback.python_context;
@@ -418,7 +428,8 @@ extern "C" void _svx__mailbox_commit(unsigned long long frame, void *message) {
   PyGILState_Release(gil);
 }
 
-extern "C" void svx_ref_close(unsigned long long identity, unsigned char *ok, const char **error) {
+static void close_frame(unsigned long long identity, unsigned char *ok, const char **error,
+                        bool retired) {
   *ok = 1;
   *error = "";
   PythonScope python;
@@ -426,6 +437,7 @@ extern "C" void svx_ref_close(unsigned long long identity, unsigned char *ok, co
   if (found == callbacks.end()) return;
   if (found->second.executing_native) {
     found->second.close_requested = true;
+    found->second.retirement_requested |= retired;
     return;
   }
   auto callback = found->second;
@@ -441,7 +453,7 @@ extern "C" void svx_ref_close(unsigned long long identity, unsigned char *ok, co
     PyObject *result = function == nullptr ? nullptr : PyObject_CallFunction(function, "K", identity);
     Py_XDECREF(function);
     if (result == nullptr) {
-      if (callback.child || callback.method.starts_with("_svx__export:")) {
+      if (retired || callback.child || callback.method.starts_with("_svx__export:")) {
         // Its SV waiter may already be gone. Apply the entry's policy here
         // instead of returning a cleanup error to a process that cannot see it.
         svx::handle_python_exception("disabled Python callback");
@@ -455,6 +467,14 @@ extern "C" void svx_ref_close(unsigned long long identity, unsigned char *ok, co
   }
   callback.call_frame->close();
   destroy_state(callback.state, callback.python_context);
+}
+
+extern "C" void svx_ref_close(unsigned long long identity, unsigned char *ok, const char **error) {
+  close_frame(identity, ok, error, false);
+}
+
+extern "C" void _svx__ref_retire(unsigned long long identity, unsigned char *ok, const char **error) {
+  close_frame(identity, ok, error, true);
 }
 
 extern "C" int _svx__ref_execute_native(unsigned long long identity,
@@ -482,7 +502,7 @@ extern "C" int _svx__ref_execute_native(unsigned long long identity,
   // Nested callbacks can rehash the table; never retain an iterator across Python.
   found = callbacks.find(identity);
   found->second.executing_native = false;
-  if (found->second.close_requested) svx_ref_close(identity, ok, error);
+  if (found->second.close_requested) close_frame(identity, ok, error, found->second.retirement_requested);
   return 0;
 }
 
@@ -499,7 +519,7 @@ extern "C" int svx_ref_step_task(unsigned long long identity, void *reply,
     *response = nullptr;
     unsigned char cleanup_ok;
     const char *cleanup_error;
-    svx_ref_close(identity, &cleanup_ok, &cleanup_error);
+    _svx__ref_retire(identity, &cleanup_ok, &cleanup_error);
     svx::dpi::acknowledge_disabled_state();
     return 1;
   }

@@ -41,7 +41,8 @@ def test_function_capture_uses_shared_layout_and_native_core_without_task_or_for
     end = main_sv.index('    // Core operation:', start)
     pump = main_sv[start:end]
     assert 'function void _svx__hold_queue_work_words_item(' in pump
-    assert 'svx_ref_step(' in pump and 'svx_ref_step_task(' not in pump
+    assert '_svx__ref_lease::next_function(' in pump and 'svx_ref_step_task(' not in pump
+    assert 'svx_ref_step(' not in pump
     assert '._svx__activate(' not in pump and '_svx__transfer_consumer(' not in pump
     assert not re.search(r'^\s*(?:static\s+)?task\b', pump, re.M)
     assert not re.search(r'^\s*(fork|join|join_none|join_any)\b', pump, re.M)
@@ -100,7 +101,7 @@ def test_fixed_function_formals_keep_the_existing_direct_loop(tmp_path, declarat
     method = manifest.classes[0].methods[0]
     assert 'ref_function_borrows' not in inheritance._contract_data(method)
     text = '\n'.join(inheritance._emit_sv_outbound_method(method))
-    assert '_svx__function_pump_' not in text and 'svx_ref_step(' in text
+    assert '_svx__function_pump_' not in text and '_svx__ref_function::next_function(' in text
 
 
 @pytest.mark.parametrize('codec,fresh_queue', [(svtypes.Queue[svtypes.Int](), True),
@@ -111,3 +112,11 @@ def test_whole_queue_write_uses_fresh_storage_but_fixed_slots_keep_assignment(co
     assert ('root = {field_wire};' in text) is fresh_queue
     if not fresh_queue:
         assert 'root = field_wire;' in text
+
+
+def test_signed_byte_queue_write_replaces_slots_without_queue_concatenation():
+    codec = svtypes.Queue[svtypes.Bit[8, svtypes.Signed]]()
+    text = '\n'.join(inheritance._emit_sv_deep_field_access(codec, 'root', 'sv://replace/Root.value'))
+    assert 'root = {field_wire};' not in text
+    assert text.index('field_offset, operation.payload.size());') < text.index('root.delete();')
+    assert text.index('root.delete();') < text.index('root = field_wire;')

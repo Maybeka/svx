@@ -135,7 +135,7 @@
     {
       "language": "systemverilog",
       "path": "mirrors.sv",
-      "sha256": "469db67a1816571237c33ff2932927be17ddf676a909c616e1161a3f1a279651"
+      "sha256": "b9de0a7b352c7231abe30a82ef92fed9ca5ddd80abf766ae21321568adc530d9"
     }
   ],
   "callables": [
@@ -263,15 +263,23 @@
     "svx_support": [
       {
         "path": "../../../sv/svx_accessors.svh",
-        "sha256": "5b91b73dc6f4a50de86400cb36b4aa7c8e090abab000546a9b68d1566e566c43"
+        "sha256": "46cf66ee584ebcff34712bee9d7055fdd8af1aa70f30ace9edfd712e3b7e6bf2"
       },
       {
         "path": "../../../sv/svx_inheritance.sv",
-        "sha256": "49f6bbdfc70664087637437bd55c5d94b2f406b8774e89f40a98b4902d739e41"
+        "sha256": "3bd4695861d815937a46e5c3e83c4c8cd4a67a36da56c867047f23bdd6e7ccf5"
       },
       {
         "path": "../../../sv/svx_ref_service.sv",
-        "sha256": "d813bc706311c3154bb52f9317150245368aceb736f0ca79fe212cda8d3f25b2"
+        "sha256": "43270cf5b5c4f363c3d6f3340c2ca9a97061e0dd331ac3f9c7e35d1cd0b8e3a2"
+      },
+      {
+        "path": "../../../sv/svx_ref_slots.sv",
+        "sha256": "1fbc94b7a7410947fbeb7c724ded03bda84c00fa2798952493d7a7d8aa8ea9fe"
+      },
+      {
+        "path": "../../../sv/svx_ref_sequences.sv",
+        "sha256": "3cbae104845650f9fcc39b77ebc120a2e70f3e63fb1ce9fa8e04c3ccb251e691"
       }
     ]
   },
@@ -294,12 +302,12 @@
       },
       {
         "language": "systemverilog",
-        "line": 1386,
+        "line": 1312,
         "path": "mirrors.sv"
       },
       {
         "language": "systemverilog",
-        "line": 1469,
+        "line": 1395,
         "path": "mirrors.sv"
       }
     ],
@@ -316,12 +324,12 @@
       },
       {
         "language": "systemverilog",
-        "line": 1348,
+        "line": 1274,
         "path": "mirrors.sv"
       },
       {
         "language": "systemverilog",
-        "line": 1445,
+        "line": 1371,
         "path": "mirrors.sv"
       }
     ]

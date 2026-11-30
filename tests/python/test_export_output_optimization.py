@@ -79,8 +79,8 @@ def test_startup_collector_matches_generated_syntax(tmp_path, monkeypatch):
         static function int count(); return 4; endfunction
       endclass
     endpackage''')
-    import svx.source_layout as layout
-    original = layout.emit_sv_mirrors
+    import svx.inheritance as inheritance
+    original = inheritance.emit_sv_mirrors
     seen = []
 
     def emit(manifest, *, startup_registrations):
@@ -96,7 +96,7 @@ def test_startup_collector_matches_generated_syntax(tmp_path, monkeypatch):
         seen.extend(expected)
         return bridge
 
-    monkeypatch.setattr(layout, 'emit_sv_mirrors', emit)
+    monkeypatch.setattr(inheritance, 'emit_sv_mirrors', emit)
     assert cli.main(['export', '--sv-source', str(source), '--package', 'startup_pkg',
                      '--out', str(tmp_path / 'export')], out=io.StringIO()) == 0
     assert seen

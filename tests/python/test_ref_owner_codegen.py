@@ -52,6 +52,10 @@ def test_inherited_virtual_override_keeps_its_field_capture_context(tmp_path):
 
 
 def test_root_ref_task_reuses_field_provider_in_joined_continuation(tmp_path):
+    from pathlib import Path
+    from pyslang import SourceManager
+    from pyslang.syntax import SyntaxTree
+
     source = tmp_path / 'owner.sv'
     source.write_text('package owners; class Driver; int words[$]; '
                       'virtual task update(ref int value); endtask '
@@ -59,7 +63,12 @@ def test_root_ref_task_reuses_field_provider_in_joined_continuation(tmp_path):
     output = tmp_path / 'generated'
     assert main(['export', '--sv-source', str(source), '--class', 'owners::Driver',
                  '--out', str(output)], out=StringIO()) == 0
-    text = (output / 'mirrors.sv').read_text(encoding='utf-8')
+    manager = SourceManager()
+    manager.addUserDirectories(str(output))
+    manager.addUserDirectories(str(Path(__file__).resolve().parents[2]))
+    tree = SyntaxTree.fromFile(str(output / 'mirrors.sv'), manager)
+    assert not tree.diagnostics
+    text = str(tree.root)
     pump = text[text.index('task _svx__pump_update('):]
     pump = pump[:pump.index('endtask')]
     assert '_svx__ref_task_pump::_svx__resolve_field(' in pump

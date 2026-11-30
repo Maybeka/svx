@@ -10,19 +10,30 @@ from svx.inheritance import _contract_data
 
 @pytest.mark.parametrize('use_type', [False, True])
 def test_function_field_capture_keeps_typed_roots_and_function_only_provider(tmp_path, use_type):
+    from pyslang import SourceManager
+    from pyslang.syntax import SyntaxTree
+    from svx.cli import sv_dir
+    from svx.sv_scan import _check_source_diagnostics
+
     out = tmp_path/'generated'
     assert main(['export', '--sv-source', 'tests/integration/ref_function_field.sv',
                  '--package', 'ref_function_field_pkg', '--out', str(out),
                  *(['--use-type-reference'] if use_type else [])], out=StringIO()) == 0
     source = '\n'.join(path.read_text() for path in out.rglob('*')
                        if path.suffix in {'.sv', '.svh'})
+    manager = SourceManager()
+    manager.addUserDirectories(str(out))
+    manager.addUserDirectories(str(sv_dir().parent))
+    tree = SyntaxTree.fromFile(str(out/'mirrors.sv'), manager)
+    _check_source_diagnostics(tree, 'expanded function field providers')
     # The field holder is a real function activation, independent of the task
     # holders which the same owner also provides for task callbacks.
     functions = re.findall(r'\b(?:static |virtual )?function void _svx__hold_work_value_item\b.*?endfunction',
-                           source, re.S)
+                           str(tree.root), re.S)
     assert functions
     for body in functions:
-        assert 'svx_ref_step(' in body
+        assert '_svx__ref_lease::next_function(' in body
+        assert 'svx_ref_step(' not in body
         assert '_svx__controller._svx__function_route_work_' in body
         assert 'input svx_call_records_pkg::_svx__ref_capture_work_' in body
         assert not re.search(r'\b(?:fork|join_none|svx_ref_step_task)\b', body)
@@ -61,7 +72,7 @@ def test_zero_ref_function_field_interfaces_have_no_empty_type_or_argument_lists
     assert main(['export', '--sv-source', str(source), '--package', 'zero_fields',
                  '--out', str(out)], out=StringIO()) == 0
     text = '\n'.join(path.read_text() for path in out.rglob('*') if path.suffix in {'.sv', '.svh'})
-    assert 'svx_ref_begin(' in text and '_svx__function_pump_work(' in text
+    assert '_svx__ref_lease::begin_call(' in text and '_svx__function_pump_work(' in text
     assert 'pure virtual function void _svx__capture_roots_work_' in text
     assert not re.search(r'#\(\s*\)|\(\s*,|,\s*,', text)
 
@@ -80,6 +91,7 @@ def test_python_static_field_capture_keeps_original_roots_without_source_instanc
     assert 'static function void _svx__function_pump_plain(' in owner
     assert 'static function void _svx__function_pump_bare(' in owner
     assert 'static function void _svx__function_pump_rooted(' in owner
+    assert 'static function void _svx__function_pump_rooted_again(' in owner
     assert 'static function void _svx__function_pump_rooted_words(' in owner
     assert re.search(r'class \w+_controller_implementation implements ', owner)
     assert re.search(r'controller = _svx__function_route_rooted_\w+_controller\(\);', owner)
@@ -88,6 +100,9 @@ def test_python_static_field_capture_keeps_original_roots_without_source_instanc
     assert '_controller' not in header
     assert '$cast(controller, this)' not in owner
     assert not re.search(r'#\(\s*\)|\(\s*,|,\s*,', owner)
+    assert '"py://tests/integration/ref_function_field_entry/Hooks#rooted", request, 1);' in owner
+    assert '"py://tests/integration/ref_function_field_entry/Hooks#rooted_again", request, 1);' in owner
+    assert len(re.findall(r'^    static function [^\n]+ _svx__function_route_rooted_\d+_controller\(', owner, re.M)) == 1
 
 
 @pytest.mark.parametrize('declaration', ['string names[$]', 'int numbers[$]'])

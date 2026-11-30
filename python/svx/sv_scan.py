@@ -8,6 +8,7 @@ only establishes language facts that must agree with that contract.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from functools import cache, cached_property, wraps
 from pathlib import Path
 import json
 import re
@@ -19,6 +20,14 @@ from .generated_names import sv_name_scope
 from .sv_frontend import (_analysis, analysis_source_manager, elaborate_sources, compile_source_trees,
                           source_elaboration_mode)
 from .sv_instance_scan import with_instance_discovery
+
+
+# Named types and type references can denote classes. The concrete forms below
+# never do; they still participate in value and member-type analysis.
+_NON_CLASS_TYPEDEF_SYNTAX = frozenset({
+    'IntegerTypeSyntax', 'KeywordTypeSyntax', 'StructUnionTypeSyntax',
+    'EnumTypeSyntax', 'VirtualInterfaceTypeSyntax',
+})
 
 
 @dataclass(frozen=True)
@@ -34,6 +43,57 @@ class SVClassFact:
     fields: tuple[SVClassFieldFact, ...] = ()
     constructor: SVInterfaceMemberFact | None = None
     python_proxy_id: str | None = None
+
+
+@dataclass(frozen=True)
+class _ClassMemberFacts:
+    methods: tuple[SVInterfaceMemberFact | _IndexedMethodFact, ...]
+    fields: tuple[SVClassFieldFact, ...]
+    constructor: SVInterfaceMemberFact | _IndexedMethodFact | None
+    virtual_methods: frozenset[str]
+    static_methods: frozenset[str]
+
+
+class _ClassMemberSource:
+    def __init__(self, node, owner):
+        self.node = node
+        self.owner = (owner, owner.sourceManager)
+
+    @cached_property
+    def facts(self):
+        return _class_member_facts(self.node, syntax_owner=self.owner)
+
+
+@dataclass(frozen=True)
+class _IndexedClassFact:
+    symbol: str
+    direct_base: str | None
+    parameter_kinds: tuple[str, ...]
+    python_proxy_id: str | None
+    members: _ClassMemberSource
+
+    @property
+    def methods(self):
+        return self.members.facts.methods
+
+    @property
+    def fields(self):
+        return self.members.facts.fields
+
+    @property
+    def constructor(self):
+        return self.members.facts.constructor
+
+    @property
+    def virtual_methods(self):
+        return self.members.facts.virtual_methods
+
+    @property
+    def static_methods(self):
+        return self.members.facts.static_methods
+
+
+_SourceClassFact = SVClassFact | _IndexedClassFact
 
 
 @dataclass(frozen=True)
@@ -367,13 +427,44 @@ def _declarator_type(sv_type: str, declarator: object) -> str:
     return sv_type + (" " + dimensions if dimensions else "")
 
 
-def _method_fact(item: object, *, include_constructor: bool = False) -> SVInterfaceMemberFact | None:
+@dataclass(frozen=True)
+class _IndexedMethodFact:
+    name: str
+    kind: str
+    declaration: object
+    prototype: object
+    # A retained method must keep the borrowed nodes and their source bytes live.
+    syntax_owner: tuple[object, object]
+
+    @property
+    def sv_type(self):
+        return _method_return_spelling(self.prototype, self.kind)
+
+    @cached_property
+    def parameters(self):
+        return _method_parameters(self.declaration, self.prototype)
+
+
+def _method_return_spelling(prototype, kind):
+    return None if kind == "task" else str(getattr(prototype, "returnType", "")).strip()
+
+
+def _method_fact(item: object, *, include_constructor: bool = False,
+                 syntax_owner=None) -> SVInterfaceMemberFact | _IndexedMethodFact | None:
     declaration = getattr(item, "declaration", item)
     prototype = getattr(declaration, "prototype", None)
     name = _token_text(getattr(prototype, "name", ""))
     if not name or (name == "new" and not include_constructor):
         return None
-    is_task = _token_text(getattr(prototype, "keyword", "")) == "task"
+    kind = "task" if _token_text(getattr(prototype, "keyword", "")) == "task" else "function"
+    if syntax_owner is not None:
+        return _IndexedMethodFact(name, kind, declaration, prototype, syntax_owner)
+    return SVInterfaceMemberFact(name, kind, _method_return_spelling(prototype, kind),
+                                 _method_parameters(declaration, prototype))
+
+
+@measured('SV lexical method parameters')
+def _method_parameters(declaration, prototype):
     parameters: list[SVInterfaceParameterFact] = []
     direction = "input"
     sv_type = "logic"
@@ -405,11 +496,7 @@ def _method_fact(item: object, *, include_constructor: bool = False) -> SVInterf
                     parameters.append(SVInterfaceParameterFact(
                         parameter_name, direction, _declarator_type(sv_type, declarator)
                     ))
-    return SVInterfaceMemberFact(
-        name, "task" if is_task else "function",
-        None if is_task else str(getattr(prototype, "returnType", "")).strip(),
-        tuple(parameters),
-    )
+    return tuple(parameters)
 
 
 def _source_class_name(node: object) -> str:
@@ -419,8 +506,8 @@ def _source_class_name(node: object) -> str:
     return _token_text(identifier) if identifier is not None else str(node).strip()
 
 
-def _source_lineage(fact: SVClassFact, facts: dict[str, SVClassFact]) -> tuple[SVClassFact, ...]:
-    chain: list[SVClassFact] = []
+def _source_lineage(fact: _SourceClassFact, facts: dict[str, _SourceClassFact]) -> tuple[_SourceClassFact, ...]:
+    chain: list[_SourceClassFact] = []
     seen: set[str] = set()
     while fact is not None:
         if fact.symbol in seen:
@@ -489,39 +576,60 @@ def _has_instance_named_values(value, owner=None):
     return isinstance(value, str) and value.startswith('svx_mirror_instance.')
 
 
-def _class_fact(symbol, member, *, concrete_alias=False, owner=None):
+def _class_fact(symbol, member, *, concrete_alias=False, owner=None, defer_members=False):
     state = _analysis.get()
     table = state.class_fact_tables.get(owner) if state is not None and owner is not None else None
-    key = (symbol, member, concrete_alias)
+    key = (symbol, member, concrete_alias, defer_members)
     if table is not None and key in table:
         state.class_fact_reuses += 1
         return table[key]
     extends = getattr(member, 'extendsClause', None)
-    methods = tuple(method for item in member.items
-                    if (method := _method_fact(item)) is not None)
-    result = SVClassFact(
-        symbol, _source_class_name(extends.baseName) if extends is not None else None,
-        frozenset(name for item in member.items if _is_virtual(item)
-                  and (name := _method_name(item)) is not None),
-        frozenset(name for item in member.items if _is_static(item)
-                  and (name := _method_name(item)) is not None),
-        () if concrete_alias else tuple('type' if parameter.__class__.__name__ == 'TypeParameterDeclarationSyntax'
-            else 'value' for parameter in getattr(getattr(member, 'parameters', None), 'declarations', ())
-            for declarator in getattr(parameter, 'declarators', ()) if _token_text(getattr(declarator, 'name', ''))),
-        methods,
-        tuple(SVClassFieldFact(_token_text(declarator.name), ' '.join(str(item.declaration.type).split()),
-                              frozenset(_token_text(value) for value in item.qualifiers),
-                              bool(getattr(declarator, 'dimensions', ())))
-              for item in member.items if item.__class__.__name__ == 'ClassPropertyDeclarationSyntax'
-              and item.declaration.__class__.__name__ == 'DataDeclarationSyntax'
-              for declarator in item.declaration.declarators if _token_text(getattr(declarator, 'name', ''))),
-        next((method for item in member.items
-              if (method := _method_fact(item, include_constructor=True)) is not None and method.name == 'new'), None),
-        _python_proxy_id(member))
+    base = _source_class_name(extends.baseName) if extends is not None else None
+    parameters = () if concrete_alias else tuple(
+        'type' if parameter.__class__.__name__ == 'TypeParameterDeclarationSyntax' else 'value'
+        for parameter in getattr(getattr(member, 'parameters', None), 'declarations', ())
+        for declarator in getattr(parameter, 'declarators', ()) if _token_text(getattr(declarator, 'name', '')))
+    proxy = _python_proxy_id(member)
+    if defer_members:
+        result = _IndexedClassFact(symbol, base, parameters, proxy, _ClassMemberSource(member, owner))
+    else:
+        details = _class_member_facts(member)
+        result = SVClassFact(symbol, base, details.virtual_methods, details.static_methods,
+                             parameters, details.methods, details.fields, details.constructor, proxy)
     if table is not None:
         table[key] = result
         state.class_fact_builds += 1
     return result
+
+
+@measured('SV class member facts')
+def _class_member_facts(member, *, syntax_owner=None):
+    methods, fields = [], []
+    virtual_methods, static_methods = set(), set()
+    constructor = None
+    for item in member.items:
+        method = _method_fact(item, include_constructor=True, syntax_owner=syntax_owner)
+        if method is not None:
+            if method.name == 'new':
+                if constructor is None:
+                    constructor = method
+            else:
+                methods.append(method)
+                if _is_virtual(item):
+                    virtual_methods.add(method.name)
+                if _is_static(item):
+                    static_methods.add(method.name)
+        if (item.__class__.__name__ == 'ClassPropertyDeclarationSyntax'
+                and item.declaration.__class__.__name__ == 'DataDeclarationSyntax'):
+            declaration = item.declaration
+            field_type = ' '.join(str(declaration.type).split())
+            qualifiers = frozenset(_token_text(value) for value in item.qualifiers)
+            fields.extend(SVClassFieldFact(name, field_type, qualifiers,
+                                          bool(getattr(declarator, 'dimensions', ())))
+                          for declarator in declaration.declarators
+                          if (name := _token_text(getattr(declarator, 'name', ''))))
+    return _ClassMemberFacts(tuple(methods), tuple(fields), constructor,
+                             frozenset(virtual_methods), frozenset(static_methods))
 
 
 def _declaration_source_symbol(declaration):
@@ -534,6 +642,26 @@ def _declaration_source_symbol(declaration):
     return symbol
 
 
+def _semantic_name(function):
+    @wraps(function)
+    def resolved(actual):
+        state = _analysis.get()
+        if state is None:
+            return function(actual)
+        key = (function, actual)
+        if key in state.semantic_names:
+            return state.semantic_names[key][1]
+        compilation = getattr(getattr(actual, 'parentScope', None), 'compilation', None)
+        if compilation is None:
+            return function(actual)
+        # Retain the C++ owner beside its symbol; never reuse names across builds.
+        result = function(actual)
+        state.semantic_names[key] = (compilation, result)
+        return result
+    return resolved
+
+
+@_semantic_name
 def _semantic_class_selector(actual):
     """Use the actual declaring scope, not an assumed package prefix."""
     node = getattr(actual, 'syntax', None)
@@ -556,7 +684,7 @@ def _semantic_class_selector(actual):
 
 @measured('SV class inventory')
 def scan_sv_sources(paths: Iterable[Path], *, allow_no_packages: bool = False, parse_options=None,
-                    compilation_unit=False, proxy_context=()) -> dict[str, SVClassFact]:
+                    compilation_unit=False, proxy_context=()) -> dict[str, _SourceClassFact]:
     """Parse SV package classes with pyslang and return inheritance facts.
 
     Inputs may be separate parse units or one ordered shared compilation unit.
@@ -565,7 +693,7 @@ def scan_sv_sources(paths: Iterable[Path], *, allow_no_packages: bool = False, p
     """
 
     syntax = _pyslang()
-    facts: dict[str, SVClassFact] = {}
+    facts: dict[str, _SourceClassFact] = {}
     paths = tuple(paths)
     trees = tuple(_parse_sources(syntax, paths, parse_options=parse_options,
                                  compilation_unit=compilation_unit, proxy_context=proxy_context))
@@ -588,9 +716,10 @@ def scan_sv_sources(paths: Iterable[Path], *, allow_no_packages: bool = False, p
         for member in members:
             declaration = getattr(member, 'declaration', member)
             if type(declaration).__name__ == 'TypedefDeclarationSyntax':
-                qualifiers = {_token_text(value) for value in getattr(member, 'qualifiers', ())}
-                if not qualifiers & {'local', 'protected'}:
-                    aliases.append((scope, _token_text(declaration.name)))
+                if type(declaration.type).__name__ not in _NON_CLASS_TYPEDEF_SYNTAX:
+                    qualifiers = {_token_text(value) for value in getattr(member, 'qualifiers', ())}
+                    if not qualifiers & {'local', 'protected'}:
+                        aliases.append((scope, _token_text(declaration.name)))
             if type(member).__name__ == 'ClassDeclarationSyntax':
                 symbol = scope + '::' + _token_text(member.name)
                 yield symbol, member
@@ -616,7 +745,7 @@ def scan_sv_sources(paths: Iterable[Path], *, allow_no_packages: bool = False, p
                     raise SVXInheritanceError(
                         f"duplicate SystemVerilog class definition {symbol}"
                     )
-                facts[symbol] = _class_fact(symbol, member, owner=tree)
+                facts[symbol] = _class_fact(symbol, member, owner=tree, defer_members=True)
         if not package_count and not allow_no_packages:
             raise SVXInheritanceError(
                 f"SystemVerilog source {path} must contain a package declaration"
@@ -870,11 +999,19 @@ def discover_sv_class_declarations(
     exclude_member_patterns = tuple(exclude_member_patterns)
     from fnmatch import fnmatchcase
 
-    def selected_member(symbol, name):
-        spellings = {name, symbol + '.' + name, _source_display_name(symbol) + '.' + name}
-        matches = lambda pattern: any(fnmatchcase(spelling, pattern) for spelling in spellings)
-        return ((not member_patterns or any(matches(pattern) for pattern in member_patterns))
-                and not any(matches(pattern) for pattern in exclude_member_patterns))
+    def member_filter(symbol, instance):
+        prefixes = (symbol + '.',) if instance is None else (symbol + '.', f'{instance[0]}.{instance[1]}.')
+
+        def selected(name):
+            qualified = tuple(prefix + name for prefix in prefixes)
+
+            def matches(pattern):
+                return fnmatchcase(name, pattern) or any(fnmatchcase(value, pattern) for value in qualified)
+
+            return ((not member_patterns or any(matches(pattern) for pattern in member_patterns))
+                    and not any(matches(pattern) for pattern in exclude_member_patterns))
+
+        return selected
     facts = scan_sv_sources(paths, allow_no_packages=True, parse_options=parse_options,
                             compilation_unit=compilation_unit, proxy_context=python_context)
     from pyslang.ast import Compilation, MethodFlags
@@ -894,6 +1031,12 @@ def discover_sv_class_declarations(
     explicit = {item["canonical_id"]: item for item in existing}
     foreign = {item["canonical_id"]: item for item in python_context}
     visiting: set[str] = set()
+    missing_constructor = object()
+
+    @cache
+    @measured('SV native class lookup')
+    def lookup_class(symbol):
+        return _lookup_sv_symbol(compilation, symbol)
 
     def specialization_id(symbol, source):
         def token(value):
@@ -911,7 +1054,7 @@ def discover_sv_class_declarations(
     def collect(class_id: str, *, actual_source=None, source_symbol=None):
         if value_exports is None:
             return collect_bound(class_id, actual_source=actual_source, source_symbol=source_symbol)
-        symbol = source_symbol or source_ids.get(class_id, _source_class_selector(class_id))
+        symbol = source_symbol or source_ids.get(class_id) or _source_class_selector(class_id)
         instance = _instance_scope(symbol)
         scope = None
         if instance is not None:
@@ -921,7 +1064,7 @@ def discover_sv_class_declarations(
             scope = {'kind': 'instance', 'path': instance[0], 'container': body.definition.definitionKind.name.lower()}
             value_exports.register_instance(getattr(native, 'body', native), scope)
         with value_exports.instance_context(scope):
-            return collect_bound(class_id, actual_source=actual_source, source_symbol=source_symbol)
+            return collect_bound(class_id, actual_source=actual_source, source_symbol=symbol)
 
     def collect_bound(class_id: str, *, actual_source=None, source_symbol=None):
         if class_id in explicit:
@@ -930,7 +1073,7 @@ def discover_sv_class_declarations(
             return collected[class_id]
         if class_id in visiting:
             raise SVXInheritanceError(f"cyclic SV source discovery at {class_id}")
-        symbol = source_symbol or source_ids.get(class_id, _source_class_selector(class_id))
+        symbol = source_symbol or source_ids.get(class_id) or _source_class_selector(class_id)
         fact = facts.get(symbol)
         if fact is None:
             raise SVXInheritanceError(f"SV mirror base {class_id!r} was not found in scanned sources")
@@ -958,12 +1101,15 @@ def discover_sv_class_declarations(
             return parent
         visiting.add(class_id)
         package_name = symbol.split('::')[0]
-        source = actual_source or _lookup_sv_symbol(compilation, symbol)
+        source = actual_source or lookup_class(symbol)
         if source is not None and source.isClass:
             source = source.canonicalType
-        if source is None or not hasattr(source, "constructor"):
+        constructor = getattr(source, "constructor", missing_constructor)
+        if constructor is missing_constructor:
             raise SVXInheritanceError(f"cannot resolve SV class {symbol} in supplied sources")
-        if value_exports is not None and _unit_scope(symbol) is None and _instance_scope(symbol) is None:
+        unit, instance = _unit_scope(symbol), _instance_scope(symbol)
+        package_values = value_exports is not None and unit is None and instance is None
+        if package_values:
             value_exports.register_class_values(source, symbol, defer=True)
         specialization = None
         if fact.parameter_kinds:
@@ -999,37 +1145,40 @@ def discover_sv_class_declarations(
                 parent_symbol = lexical if lexical in facts else f"{package_name}::{parent_symbol}"
             parent_id = _source_class_id(parent_symbol)
             parent_actual = None
-            if (parent_id not in explicit and source.baseClass is not None
-                    and parent_symbol in facts and facts[parent_symbol].python_proxy_id is None):
-                parent_source = _lookup_sv_symbol(compilation, parent_symbol)
-                if parent_source is None or not source.baseClass.isMatching(parent_source.canonicalType):
-                    parent_actual = source.baseClass
+            actual_base = source.baseClass if parent_id not in explicit else None
+            if actual_base is not None and parent_symbol in facts and facts[parent_symbol].python_proxy_id is None:
+                parent_source = lookup_class(parent_symbol)
+                if parent_source is None or not actual_base.isMatching(parent_source.canonicalType):
+                    parent_actual = actual_base
                     parent_id = specialization_id(parent_symbol, parent_actual)
             parent = collect(parent_id, actual_source=parent_actual, source_symbol=parent_symbol)
             base_id = parent["canonical_id"]
 
-        def parameters(member, location):
-            from .export_diagnostics import attempt, report
+        def parameters(arguments, location):
+            from .export_diagnostics import attempt
             directions = {"In": "input", "Out": "output", "InOut": "inout", "Ref": "ref"}
+            constructor_call = location.endswith('.new')
             result = []
-            for argument in member.arguments:
+            for argument in arguments:
+                name = argument.name
+                actual_type = argument.type
+                where = f"{location}.{name}"
                 direction = directions[argument.direction.name]
                 if direction == "ref":
                     from pyslang.ast import VariableFlags
                     if argument.flags & VariableFlags.Const:
                         direction = "const ref"
-                converted = attempt(value_type, argument.type, f"{location}.{argument.name}")
+                converted = attempt(value_type, actual_type, where)
                 if converted is not None:
-                    entry = {"name": argument.name, "direction": direction, **converted}
+                    entry = {"name": name, "direction": direction, **converted}
                     if direction in {'ref', 'const ref'}:
                         from .ref_layout import discover_ref_layout
                         entry['ref_layout'] = discover_ref_layout(
-                            argument.type, binding, where=f'{location}.{argument.name}',
-                            value_exports=value_exports)
-                    syntax = argument.syntax
-                    initializer = getattr(syntax, 'initializer', None)
-                    if location.endswith('.new') and initializer is not None:
-                        entry['sv_default'] = str(initializer.expr).strip()
+                            actual_type, binding, where=where, value_exports=value_exports)
+                    if constructor_call:
+                        initializer = getattr(argument.syntax, 'initializer', None)
+                        if initializer is not None:
+                            entry['sv_default'] = str(initializer.expr).strip()
                     result.append(entry)
             return result
 
@@ -1043,17 +1192,20 @@ def discover_sv_class_declarations(
 
         methods = []
         from .export_diagnostics import attempt, report
+        selected_member = member_filter(symbol, instance) if member_patterns or exclude_member_patterns else None
         for method in fact.methods:
-            if not selected_member(symbol, method.name):
+            if selected_member is not None and not selected_member(method.name):
                 continue
             member = source.lookupName(method.name)
-            if member is None or not hasattr(member, "arguments"):
+            arguments = getattr(member, "arguments", None)
+            if arguments is None:
                 raise SVXInheritanceError(f"cannot resolve SV signature {symbol}.{method.name}")
             if member.visibility.name == "Local":
                 continue
-            method_parameters = parameters(member, f"{symbol}.{method.name}")
-            result_type = ({"type": "void"} if method.kind == "task" or str(member.returnType) == "void"
-                           else attempt(value_type, member.returnType, f"{symbol}.{method.name} return"))
+            method_parameters = parameters(arguments, f"{symbol}.{method.name}")
+            actual_return = None if method.kind == "task" else member.returnType
+            result_type = ({"type": "void"} if method.kind == "task" or str(actual_return) == "void"
+                           else attempt(value_type, actual_return, f"{symbol}.{method.name} return"))
             if result_type is None:
                 continue
             is_static, is_pure = _method_flags(member)
@@ -1068,36 +1220,34 @@ def discover_sv_class_declarations(
             methods.append(entry)
         fields = []
         for field in fact.fields:
-            if not selected_member(symbol, field.name):
+            if selected_member is not None and not selected_member(field.name):
                 continue
             member = source.lookupName(field.name)
-            if member is None or not hasattr(member, "type"):
+            actual_type = getattr(member, "type", None)
+            if actual_type is None:
                 raise SVXInheritanceError(f"cannot resolve SV field {symbol}.{field.name}")
             if member.visibility.name == "Local":
                 continue
             if "static" in field.qualifiers:
                 report(f"cannot automatically export static SV field {symbol}.{field.name}; exclude it with --exclude-member")
                 continue
-            field_type = attempt(value_type, member.type, f"{symbol}.{field.name}")
+            field_type = attempt(value_type, actual_type, f"{symbol}.{field.name}")
             if field_type is not None:
                 from .ref_layout import discover_ref_layout
                 fields.append({"name": field.name, **field_type,
                                'ref_layout': discover_ref_layout(
-                                   member.type, binding, where=f'{symbol}.{field.name}',
+                                   actual_type, binding, where=f'{symbol}.{field.name}',
                                    value_exports=value_exports)})
-        if value_exports is not None and _unit_scope(symbol) is None and _instance_scope(symbol) is None:
+        if package_values:
             value_exports.publish_class_values(source, symbol)
         declaration = {"canonical_id": class_id, "language": "sv", "symbol": symbol,
                        "constructor": {"initiator": "sv", "parameters": (
-                           parameters(source.constructor, f"{symbol}.new")
-                           if source.constructor is not None else [])},
+                           parameters(constructor.arguments, f"{symbol}.new") if constructor is not None else [])},
                        "methods": methods, "fields": fields, "base_lineage": [],
                        "discovery_base_id": base_id}
-        unit = _unit_scope(symbol)
         if unit is not None:
             declaration['symbol'] = '$unit::' + unit[1]
             declaration['source_scope'] = {'kind': 'compilation_unit', 'index': unit[0]}
-        instance = _instance_scope(symbol)
         if instance is not None:
             declaration['symbol'] = instance[1]
             declaration['source_scope'] = instance_analysis.scopes[symbol]
@@ -1114,13 +1264,14 @@ def discover_sv_class_declarations(
 
     for class_id in class_ids:
         collect(class_id)
-    exposed = [(_declaration_source_symbol(item), member['name']) for item in collected.values()
-               for member in (*item['methods'], *item['fields'])]
-    for pattern in member_patterns:
-        if not any(fnmatchcase(name, pattern) or fnmatchcase(symbol + '.' + name, pattern)
-                   or fnmatchcase(_source_display_name(symbol) + '.' + name, pattern)
-                   for symbol, name in exposed):
-            raise SVXInheritanceError(f'SV member selector {pattern!r} matched no accessible member in selected classes or their ancestors')
+    if member_patterns:
+        exposed = [(_declaration_source_symbol(item), member['name']) for item in collected.values()
+                   for member in (*item['methods'], *item['fields'])]
+        for pattern in member_patterns:
+            if not any(fnmatchcase(name, pattern) or fnmatchcase(symbol + '.' + name, pattern)
+                       or fnmatchcase(_source_display_name(symbol) + '.' + name, pattern)
+                       for symbol, name in exposed):
+                raise SVXInheritanceError(f'SV member selector {pattern!r} matched no accessible member in selected classes or their ancestors')
     return list(collected.values())
 
 
@@ -1156,11 +1307,10 @@ def validate_sv_declarations(
             raise SVXInheritanceError(
                 f"SV declaration {symbol} was not found in scanned sources"
             )
-        source_lineage = _source_lineage(fact, facts)
         indexed = member_indexes.get(fact.symbol)
         if indexed is None:
             source_methods, virtual_methods = {}, set()
-            for ancestor in source_lineage:
+            for ancestor in _source_lineage(fact, facts):
                 virtual_methods.update(ancestor.virtual_methods)
                 for member in ancestor.methods:
                     source_methods.setdefault(member.name, (ancestor, member))
@@ -1271,6 +1421,7 @@ def _declared_class_reference(declaration) -> str:
     return reference
 
 
+@_semantic_name
 def _canonical_sv_handle_type(actual) -> str:
     actual = actual.canonicalType
     if actual.isVirtualInterface:
@@ -1603,6 +1754,45 @@ def resolve_sv_field_handles(declarations, paths, *, parse_options=None, compila
     return result
 
 
+_SIGNATURE_CLOSED_TYPE = re.compile(r'[$A-Za-z_][A-Za-z0-9_$]*(?:::[$A-Za-z_][A-Za-z0-9_$]*)*')
+_SIGNATURE_PROBE_NAME = re.compile(r'(?<![\w$])check_[0-9]+(?![\w$])')
+_SIGNATURE_PACKAGE_CLASS = re.compile(r'[A-Za-z_][A-Za-z0-9_$]*::[A-Za-z_][A-Za-z0-9_$]*')
+_SIGNATURE_BUILTINS = {
+    'bit': 'bitType',
+    'byte': 'byteType',
+    'int': 'intType',
+    'integer': 'integerType',
+    'logic': 'logicType',
+    'real': 'realType',
+    'shortreal': 'shortRealType',
+    'string': 'stringType',
+    'void': 'voidType',
+}
+
+
+def _signature_type_key(spelling, argument_index):
+    if _SIGNATURE_CLOSED_TYPE.fullmatch(spelling):
+        return spelling, argument_index is None
+    return None
+
+
+def _signature_probe_methods(checks, typedefs=()):
+    # Keep all names when a type expression could resolve through the probe's
+    # own declarations. Otherwise the comparison already reuses closed types.
+    share = (not any(map(_SIGNATURE_PROBE_NAME.search, typedefs))
+             and not any(_SIGNATURE_PROBE_NAME.search(expected) for _, _, _, expected, _ in checks))
+    emitted = set()
+    for index, (_, _, argument_index, expected, _) in enumerate(checks):
+        key = _signature_type_key(expected, argument_index) if share else None
+        if key is not None:
+            if key in emitted:
+                continue
+            emitted.add(key)
+        yield (f"function {expected} check_{index}();" if argument_index is None
+               else f"function void check_{index}(input {expected} value);")
+        yield "endfunction"
+
+
 @sv_name_scope()
 @measured('Native member signature validation')
 def _validate_member_types(declarations, paths, facts, *, parse_options=None, compilation_unit=False,
@@ -1610,7 +1800,7 @@ def _validate_member_types(declarations, paths, facts, *, parse_options=None, co
     """Compare language types without inferring or replacing SvTypes codecs."""
 
     scope_probes = {}
-    from pyslang.ast import Compilation, MethodFlags
+    from pyslang.ast import ClassType, Compilation
     from .inheritance import (
         _sv_specialization_value, _type_binding, _sv_collection_typedef,
         _handle_binding, _handle_adapter_name, _sv_native_handle_collection_typedefs, _codec_from_spec,
@@ -1619,24 +1809,28 @@ def _validate_member_types(declarations, paths, facts, *, parse_options=None, co
     from .value_exports import native_value_name, value_modules, original_value_expression
 
     syntax = _pyslang()
-    compilation = Compilation()
     source_manager = analysis_source_manager()
     occupied = {symbol.split("::")[0] for symbol in facts}
     paths = tuple(paths)
     source_units = {}
-    for unit_index, (path, tree) in enumerate(_parse_sources(syntax, paths, source_manager, parse_options=parse_options,
-                                     compilation_unit=compilation_unit, proxy_context=proxy_context)):
-        source_units[unit_index] = paths if compilation_unit and unit_index == 0 else (path,)
-        compilation.addSyntaxTree(tree)
-        for node in (tree.root, *getattr(tree.root, "members", ())):
-            name = str(getattr(getattr(node, "header", None), "name", "")).strip()
-            if name:
-                occupied.add(name)
+    with phase('Signature input compilation setup'):
+        inputs = tuple(_parse_sources(syntax, paths, source_manager, parse_options=parse_options,
+                                     compilation_unit=compilation_unit, proxy_context=proxy_context))
+        for unit_index, (path, tree) in enumerate(inputs):
+            source_units[unit_index] = paths if compilation_unit and unit_index == 0 else (path,)
+            for node in (tree.root, *getattr(tree.root, "members", ())):
+                name = str(getattr(getattr(node, "header", None), "name", "")).strip()
+                if name:
+                    occupied.add(name)
     probes = []
     probe_sources = []
     probe_sequence = 0
     unit_probes = {}
     signature_types = {}
+    original = None
+    builtin_types = {}
+    direct_sources = {}
+    package_scopes = {}
     named_identities = {json.dumps(value.as_dict()['svtypes'], sort_keys=True, separators=(',', ':'))
                         for value in value_types}
 
@@ -1750,6 +1944,26 @@ def _validate_member_types(declarations, paths, facts, *, parse_options=None, co
         methods = declaration.get("methods", [])
         if not checks and not methods and not isinstance(constructor, dict):
             continue
+        if (not proxy_context and declaration.get('source_scope') is None
+                and declaration.get('specialization') is None
+                and _SIGNATURE_PACKAGE_CLASS.fullmatch(symbol)
+                and not facts[symbol].parameter_kinds and not value_typedefs
+                and all(spelling in _SIGNATURE_BUILTINS and (spelling != 'void' or index is None)
+                        for _, _, index, spelling, _ in checks)):
+            if original is None:
+                original = compile_source_trees(tree for _, tree in inputs)
+                builtin_types = {spelling: getattr(original, attr, None)
+                                 for spelling, attr in _SIGNATURE_BUILTINS.items()}
+            package_name, _, class_name = symbol.partition('::')
+            if package_name not in package_scopes:
+                package_scopes[package_name] = original.getPackage(package_name)
+            scope = package_scopes[package_name]
+            source = scope.lookupName(class_name) if scope is not None else None
+            if (isinstance(source, ClassType) and source.genericClass is None
+                    and all(builtin_types[spelling] is not None for _, _, _, spelling, _ in checks)):
+                direct_sources[symbol] = source
+                probes.append((symbol, None, checks, constructor, methods))
+                continue
         reference = symbol.removeprefix('$unit::') if _unit_scope(_declaration_source_symbol(declaration)) is not None else symbol
         specialization = declaration.get("specialization")
         if isinstance(specialization, dict):
@@ -1790,10 +2004,7 @@ def _validate_member_types(declarations, paths, facts, *, parse_options=None, co
                  [f"package {package};", f"import {symbol.split('::')[0]}::*;",
                   f"virtual class Probe extends {reference};"])
         lines.extend(value_typedefs.values())
-        for index, (_, _, argument_index, expected, _) in enumerate(checks):
-            signature = (f"function {expected} check_{index}();" if argument_index is None
-                         else f"function void check_{index}(input {expected} value);")
-            lines.extend((signature, "endfunction"))
+        lines.extend(_signature_probe_methods(checks, value_typedefs.values()))
         lines.append('endclass')
         if local_instance:
             scope_probes.setdefault(instance[0], []).append({'name': package, 'text': '\n'.join(lines)})
@@ -1811,6 +2022,11 @@ def _validate_member_types(declarations, paths, facts, *, parse_options=None, co
         probe_sources.append((symbol, "\n".join(lines) + "\n"))
         probes.append((symbol, (f'$instance[{instance[0]}.{package}]::Probe' if instance is not None
                                 else package + '::Probe'), checks, constructor, methods))
+    compilation = None
+    if probe_sources or unit_probes or scope_probes:
+        compilation = Compilation()
+        for _, tree in inputs:
+            compilation.addSyntaxTree(tree)
     if probe_sources:
         with phase('Signature probe parsing'):
             options = {} if parse_options is None else {'options': parse_options}
@@ -1824,23 +2040,25 @@ def _validate_member_types(declarations, paths, facts, *, parse_options=None, co
                     _check_source_diagnostics(item, f'method signatures of {symbol}')
                 raise
             compilation.addSyntaxTree(tree)
-    with phase('Signature probe semantic binding'):
-        compilation = _compile_owner_probes(compilation, unit_probes, source_manager, parse_options, source_units,
-                                             proxy_context, scope_probes)
-    _compare_signature_probes(compilation, probes)
+    if compilation is not None:
+        with phase('Signature probe semantic binding'):
+            compilation = _compile_owner_probes(compilation, unit_probes, source_manager, parse_options, source_units,
+                                                 proxy_context, scope_probes)
+    _compare_signature_probes(compilation, probes, direct_sources=direct_sources, builtin_types=builtin_types)
 
 
 @measured('Signature member comparisons')
-def _compare_signature_probes(compilation, probes):
-    from pyslang.ast import MethodFlags
-
+def _compare_signature_probes(compilation, probes, *, direct_sources=None, builtin_types=None):
     matching_types = set()
     directions = {"In": "input", "Out": "output", "InOut": "inout", "Ref": "ref"}
     for symbol, package, checks, constructor, methods in probes:
-        probe = _lookup_sv_symbol(compilation, package)
-        if probe is None:
-            raise SVXInheritanceError(f'cannot bind SV signature validation to the original owner of {symbol}')
-        source = probe.baseClass
+        if package is None:
+            source = direct_sources[symbol]
+        else:
+            probe = _lookup_sv_symbol(compilation, package)
+            if probe is None:
+                raise SVXInheritanceError(f'cannot bind SV signature validation to the original owner of {symbol}')
+            source = probe.baseClass
         if source is None:
             raise SVXInheritanceError(f"cannot resolve SV class {symbol} in supplied sources")
         members = {}
@@ -1915,15 +2133,17 @@ def _compare_signature_probes(compilation, probes):
                           else arguments[argument_index].type)
             # Closed names resolve identically within this probe's class scope.
             # Keep return/formal contexts separate, and leave expressions uncached.
-            expected_key = ((spelling, argument_index is None) if re.fullmatch(
-                r'[$A-Za-z_][A-Za-z0-9_$]*(?:::[$A-Za-z_][A-Za-z0-9_$]*)*', spelling) else None)
-            expected = expected_types.get(expected_key) if expected_key is not None else None
-            if expected is None:
-                expected_method = probe.lookupName(f"check_{index}")
-                expected = (expected_method.returnType if argument_index is None
-                            else expected_method.arguments[0].type)
-                if expected_key is not None:
-                    expected_types[expected_key] = expected
+            if package is None:
+                expected = builtin_types[spelling]
+            else:
+                expected_key = _signature_type_key(spelling, argument_index)
+                expected = expected_types.get(expected_key) if expected_key is not None else None
+                if expected is None:
+                    expected_method = probe.lookupName(f"check_{index}")
+                    expected = (expected_method.returnType if argument_index is None
+                                else expected_method.arguments[0].type)
+                    if expected_key is not None:
+                        expected_types[expected_key] = expected
             if actual.isError or expected.isError:
                 type_location = location if location.endswith('type') else f'{location} type'
                 raise SVXInheritanceError(

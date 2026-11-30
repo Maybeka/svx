@@ -116,6 +116,7 @@ class SourceAnalysis:
     class_inventories: dict = field(default_factory=dict)
     class_inventory_builds: int = 0
     class_inventory_reuses: int = 0
+    semantic_names: dict = field(default_factory=dict)
 
 
 @contextmanager

@@ -3,9 +3,28 @@ import json
 import re
 
 
+def has_field_accessor_templates(source):
+    return ('\n    `SVX_FIELD_ACCESSORS(' in source
+            or '\n    `SVX_QUEUE_FIELD_ACCESSORS(' in source)
+
+
 def compact_field_bindings(source, header_name, native_aliases=None):
     """Emit one concrete-type template, with only instance binding parameters."""
+    has_bindings = has_field_accessor_templates(source)
+    has_static = '`define _SVX__STATIC_REF_BIND_' in source
+    has_slots = '  class _svx__field_' in source
+    if not (has_bindings or has_static or has_slots):
+        return source, None
     definitions, shapes = [], {}
+    static_bindings = re.compile(
+        r'^`define _SVX__STATIC_REF_BIND_\w+\([^\n]*\) \\\n(?:[^\n]*\\\n)*[^\n]*\n', re.M)
+
+    def collect_static_binding(match):
+        definitions.append(match[0])
+        return ''
+
+    if has_static:
+        source = static_bindings.sub(collect_static_binding, source)
     used_names, suffixes = set(), {}
     native_aliases = native_aliases or {}
     pattern = re.compile(
@@ -63,10 +82,10 @@ def compact_field_bindings(source, header_name, native_aliases=None):
         return ('    `' + shapes[key] + '(\n'
                 + ',\n'.join('      ' + argument for argument in arguments) + '\n    )')
 
-    result = pattern.sub(replace, source)
+    result = pattern.sub(replace, source) if has_bindings else source
     slot_names = []
     slot_pattern = re.compile(
-        r'^  class (?P<name>_svx__field_\w+_slots);\n.*?^  endclass : (?P=name)\n', re.M | re.S)
+        r'^  class (?P<name>_svx__field_\w+(?:_slots|_ref_calls));\n.*?^  endclass : (?P=name)\n', re.M | re.S)
 
     def compact_slots(match):
         unit = header_name.removeprefix('support/').removesuffix('_fields.svh')
@@ -78,11 +97,13 @@ def compact_field_bindings(source, header_name, native_aliases=None):
             suffix += 1
         used_names.add(name)
         slot_names.append(name)
+        body = match.group(0).rstrip()
         definitions.append('`define ' + name + ' \\\n' +
-                           ' \\\n'.join(match.group(0).rstrip().splitlines()) + '\n')
+                           ' \\\n'.join(body.splitlines()) + '\n')
         return '  `' + name + '\n'
 
-    result = slot_pattern.sub(compact_slots, result)
+    if has_slots:
+        result = slot_pattern.sub(compact_slots, result)
     if not definitions:
         return source, None
     first, rest = result.split('\n', 1)
@@ -99,6 +120,12 @@ def field_kernel(field, cases, core_name):
               if line.startswith('        "') and line.endswith(': begin')]
     dispatch = ['        '+', '.join(json.dumps(label) for label in labels)+': begin',
                 f'          this.{core_name}(method_id, bytes, ok, response, error);', '        end']
+    if not use_type_reference():
+        return ([f'    // Core field binding: {field.name}',
+                 f'    function void {core_name}({parameters});',
+                 '      response = null;', '      case (method_id)', *cases,
+                 '        default: begin ok = 0; error = "unsupported field operation"; end',
+                 '      endcase', '    endfunction', ''], dispatch)
     from pyslang import SourceManager
     from .sv_scan import _pyslang, _check_source_diagnostics
     from .errors import SVXInheritanceError
@@ -120,12 +147,6 @@ def field_kernel(field, cases, core_name):
         else:
             raise SVXInheritanceError(f'field kernel for {field.name} unexpectedly accesses owner member {member.valueText}')
     tree.root.visit(visit)
-    if not use_type_reference():
-        return ([f'    // Core field binding: {field.name}',
-                 f'    function void {core_name}({parameters});',
-                 '      response = null;', '      case (method_id)', *cases,
-                 '        default: begin ok = 0; error = "unsupported field operation"; end',
-                 '      endcase', '    endfunction', ''], dispatch)
     data = source.encode('utf-8')
     resident = '__svx_resident_value'
     for start, end in sorted(set(spans), reverse=True):

@@ -41,6 +41,21 @@ def test_vif_source_preserves_each_declarators_own_dimensions(tmp_path):
         _vif_operations("sv-vif://bus/view", fact, "view")
 
 
+def test_detached_method_keeps_the_original_syntax_bytes(tmp_path):
+    import gc
+
+    source = tmp_path / "detached.sv"
+    source.write_text("package p; class A; function int inspect(input int values[3]); "
+                      "return 0; endfunction endclass endpackage")
+    method = scan_sv_sources([source])["p::A"].methods[0]
+    source.write_text("package p; class A; function real changed(input real other); "
+                      "return 0.0; endfunction endclass endpackage")
+    gc.collect()
+    assert scan_sv_sources([source])["p::A"].methods[0].name == "changed"
+    assert method.sv_type == "int"
+    assert [(p.name, p.sv_type) for p in method.parameters] == [("values", "int [3]")]
+
+
 def test_explicit_direction_resets_implicit_type_to_logic(tmp_path):
     pytest.importorskip("pyslang")
     from pyslang.ast import Compilation

@@ -76,6 +76,15 @@ def test_instance_short_name_ambiguity_reports_actual_paths(project):
         manifest_from_declarations(sv_source_files=[project[0]], sv_class_targets=['Driver'])
 
 
+def test_member_glob_uses_displayed_instance_owner(project):
+    manifest = manifest_from_declarations(
+        sv_source_files=[project[0]], sv_class_targets=['tb.*.Driver'],
+        sv_member_targets=['tb.?.Driver.write_*'])
+    assert [item.source_scope['path'] for item in manifest.classes] == ['tb.a', 'tb.b']
+    assert [[method.name for method in item.methods] for item in manifest.classes] == [['write_mask'], ['write_mask']]
+    assert all(not item.fields and not item.base_lineage[0].methods for item in manifest.classes)
+
+
 def test_instance_exclusion_and_canonical_selection(project, tmp_path):
     data, _ = export(project, tmp_path / 'excluded', 'tb.*.Driver', extra=('--exclude-class', 'tb.b.Driver'))
     assert [source['source_scope']['path'] for source in data['classes']] == ['tb.a']

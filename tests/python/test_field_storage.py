@@ -1,6 +1,6 @@
 import pytest
 
-from svtypes import CodecSession, ExternalStorageError, Int, Queue, SvObject, svobj
+from svtypes import CodecSession, ExternalStorageError, FieldKey, FieldMember, FieldPath, Int, Queue, SvObject, svobj
 
 from svx import SVXInheritanceError
 from svx.declarations import SVMirror
@@ -33,19 +33,25 @@ def test_field_and_mirror_bindings_accept_largest_object_id():
     owner._svx_release_projected_fields()
 
 
-@pytest.mark.parametrize('index', ['true', '-1', str(1 << 64), '1.5', '"1"'])
-def test_field_operation_rejects_unrepresentable_index(index):
+def test_field_operation_rejects_unrepresentable_index():
     with pytest.raises(SVXInheritanceError, match='index path segment'):
-        _field_operation_wire('[{"kind":"index","index":' + index + '}]', 'read', None)
+        _field_operation_wire(FieldPath().index(1 << 64), 'read', None)
 
 
-def test_field_operation_accepts_largest_wire_index():
-    import struct
+def test_field_operation_wire_is_byte_compatible():
+    from svtypes import FieldIndex
+    from svx._ref_continuation import RefOperation
 
-    envelope = _field_operation_wire(
-        '[{"kind":"index","index":18446744073709551615}]', 'read', None,
-    )
-    assert envelope[15:23] == struct.pack('<Q', (1 << 64) - 1)
+    path = FieldPath((FieldMember('é'), FieldKey(b'\x00\xff'), FieldIndex((1 << 64) - 1)))
+    segments = bytes.fromhex('03000000 01 02000000 c3a9 03 02000000 00ff 02 08000000 ffffffffffffffff')
+    for opcode, operation in enumerate(('read', 'set', 'insert', 'delete', 'append', 'pop', 'resize',
+                                        '_svx__borrow', '_svx__release', '_svx__invoke')):
+        for payload, tail in ((None, b'\0'), (b'', bytes.fromhex('01 00000000')),
+                              (b'x', bytes.fromhex('01 01000000 78'))):
+            expected = b'SVXF\x01' + bytes([opcode]) + segments + tail
+            assert RefOperation('slot', None, path, operation, payload).encode() == expected
+            if opcode < 7:
+                assert _field_operation_wire(path, operation, payload) == expected
 
 
 def test_retained_nested_field_view_closes_without_transport_or_local_fallback():
@@ -229,6 +235,7 @@ def test_native_field_storage_does_not_serialize_unused_descriptors(monkeypatch)
         return Int().pack(3)
 
     monkeypatch.setattr(field_storage, '_descriptor_wire', forbidden)
+    monkeypatch.setattr(field_storage, '_path_wire', forbidden)
     monkeypatch.setattr('svx._native.inheritance_call_sv', invoke)
     owner = FieldOwner()
     storage = SVXFieldStorage()
