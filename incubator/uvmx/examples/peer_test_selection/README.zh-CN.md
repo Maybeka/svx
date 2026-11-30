@@ -29,6 +29,11 @@ SVX 现有对象工厂，在初始化前直接绑定用户 Test 实例；没有�
 SV Test bridge 保持普通 `new(name, parent)` 签名。factory wrapper 在返回组件前
 绑定 Python 元数据并创建实际 Python Test，不把绑定推迟到 build_phase。
 
+桥接先调用并等待 SV 基类的 `run_phase` 返回，之后才由桥接提出 objection 并进入
+Python。基类可以等待独立运行的 SV 工作完成，但不能阻塞等待只有该 Python
+`run_phase` 才会发出的事件或事务。本例在基类启动独立的 SV monitor 后就返回，
+因此 monitor 可以接收 Python 发出的事务。UVMX 不会并行执行两个 phase 方法体。
+
 ```text
 +UVM_TESTNAME=py_smoke_test
 +UVM_TESTNAME=legacy_sv_test

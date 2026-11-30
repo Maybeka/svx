@@ -291,9 +291,9 @@ For construction, distinguish three entry points:
   is still active. A return from a nested `super.new` is not completion of the
   outer constructor. A timing violation or failure to complete the required
   base construction is fatal even with the Python exception policy set to REPORT.
-- Attaching to an existing handle does not call a constructor or transfer
-  ownership. If attachment fails, it does not destroy the underlying SV object
-  or undo already-visible writes.
+- Attaching to an existing handle must not call a constructor or change the
+  handle's ownership. If an attachment fails, the underlying SV object still
+  exists and already-visible writes are not undone.
 
 Retiring an SVX binding cannot revoke a handle already stored by user SV code or
 undo visible writes. Do not rely on catching a failed SV construction to retry it.
