@@ -54,6 +54,17 @@ def test_complete_cookbook_and_projects_present(built):
     assert "SvTypes" in (output / "learn/06.html").read_text(encoding="utf-8")
 
 
+def test_release_links_to_the_published_centos_build_guide(built):
+    output, _ = built
+    guide = Path("tools/pyslang-centos7/README.md")
+    release = Page((output / "docs/RELEASE.html").read_text(encoding="utf-8"))
+    assert "../tools/pyslang-centos7/README.html" in release.links
+    assert (output / site.destination(guide)).is_file()
+    assert (output / "tools/pyslang-centos7/RELEASING.html").is_file()
+    assert not site.permitted(Path("tools/internal/README.md"))
+    assert not site.permitted(Path("tools/pyslang-centos7/dist/package.whl"))
+
+
 def test_all_generated_links_and_fragments_resolve(built):
     output, _ = built
     pages = {path: Page(path.read_text(encoding="utf-8")) for path in output.rglob("*.html")}
@@ -274,6 +285,40 @@ def test_site_without_incubator_omits_uvmx_page(tmp_path, monkeypatch):
     assert 'href="uvmx.html"' not in (tmp_path / "index.html").read_text(encoding="utf-8")
     entries = json.loads((tmp_path / "search.json").read_text(encoding="utf-8"))
     assert not any(entry["url"] == "uvmx.html" for entry in entries)
+    assert "services-uvmx" not in (tmp_path / "implementation.html").read_text(encoding="utf-8")
+
+
+def test_implementation_guide_has_paths_to_source_and_real_generated_examples(built):
+    output, _ = built
+    filename = site.IMPLEMENTATION_PAGE
+    content = (output / filename).read_text(encoding="utf-8")
+    page = Page(content)
+    assert {"export", "startup", "objects", "fields", "concurrency", "services"} <= page.ids
+    assert {"member-call", "fields-nested", "fields-augment", "fields-ref", "fields-ref-frame"} <= page.ids
+    index = (output / "index.html").read_text(encoding="utf-8")
+    assert f'href="{filename}"' in index
+    assert 'src="assets/app.js"' in content and "assets/implementation.css" in page.links
+    assert "不是本次网页构建重新跑过的仿真" in content
+    assert "path_index" in content and "语义上对应" in content
+    assert "直接编码 SvTypes 路径段" in content and "只有仿真器所属线程进入 DPI" in content
+    assert "AGENTS.md" not in content and ".local-sim" not in content
+    entries = json.loads((output / "search.json").read_text(encoding="utf-8"))
+    assert any(entry["url"] == filename for entry in entries)
+    # The source page and the case excerpt must be anchored to this exact line.
+    source = Path("python/svx/field_storage.py")
+    lines = (ROOT / source).read_text(encoding="utf-8").splitlines()
+    number = next(i for i, line in enumerate(lines, 1) if "def _field_operation_wire(" in line)
+    url = site.destination(source)
+    assert f"{url}#L{number}" in page.links
+    source_html = (output / url).read_text(encoding="utf-8")
+    anchor_line = next(line for line in source_html.splitlines() if f'id="L{number}"' in line)
+    assert "_field_operation_wire" in anchor_line
+
+
+def test_source_line_anchors_preserve_leading_blank_lines():
+    highlighted = site.code_html("\n\nvalue = 0\n", filename="source.py", anchors={3})
+    assert 'id="L3"' in highlighted.splitlines()[2]
+    assert "value" in highlighted.splitlines()[2]
 
 
 def test_site_text_io_explicitly_uses_utf8(tmp_path, monkeypatch):

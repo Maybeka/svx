@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse
-from collections import deque
+from collections import defaultdict, deque
 from html import escape
 import json
 import posixpath
@@ -21,6 +21,7 @@ from pygments.util import ClassNotFound
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 COOKBOOK = Path("docs/SVX_COOKBOOK.zh-CN.md")
+IMPLEMENTATION_PAGE = "implementation.html"
 UVMX_SOURCES = [
     Path("docs/UVMX_GETTING_STARTED.zh-CN.md"),
     Path("incubator/uvmx/examples/minimal_test/my_tests.py"),
@@ -56,6 +57,8 @@ def permitted(path: Path) -> bool:
             and not path.name.startswith(("review_", "SVX_MILESTONE"))
             and (not path.parts or path.parts[0] in
                  {"docs", "examples", "python", "sv", "svx_runtime", "incubator", "tests"}
+                 or (path.parts[:2] == ("tools", "pyslang-centos7")
+                     and path.suffix in {".md", ".txt", ".json", ".sha256"})
                  or len(path.parts) == 1))
 
 
@@ -68,18 +71,90 @@ def relative(target: str, current: str) -> str:
     return quote(posixpath.relpath(target, posixpath.dirname(current) or "."), safe="/#:")
 
 
-def code_html(code: str, language: str = "", filename: str = "") -> str:
+def code_html(code: str, language: str = "", filename: str = "", *, anchors=()) -> str:
     try:
-        lexer = get_lexer_by_name(language) if language else guess_lexer_for_filename(filename, code)
+        lexer = (get_lexer_by_name(language, stripnl=False) if language
+                 else guess_lexer_for_filename(filename, code, stripnl=False))
     except ClassNotFound:
-        lexer = TextLexer()
-    return highlight(code, lexer, HtmlFormatter(nowrap=True))
+        lexer = TextLexer(stripnl=False)
+    rendered = highlight(code, lexer, HtmlFormatter(nowrap=True))
+    if not anchors:
+        return rendered
+    return '\n'.join(
+        f'<span id="L{number}">{line}</span>' if number in anchors else line
+        for number, line in enumerate(rendered.split('\n'), 1)
+    )
 
 
 def chapters():
     source = (ROOT / COOKBOOK).read_text(encoding="utf-8")
     sections = re.split(r"(?m)^## ", source)[1:]
     return [(part.splitlines()[0], "## " + part) for part in sections]
+
+
+def implementation_guide(has_uvmx, source_link):
+    topics = json.loads((HERE / "implementation.json").read_text(encoding="utf-8"))
+    headings = [(2, topic["title"], topic["id"]) for topic in topics]
+    body = ["""<div class="implementation-guide">
+<div class="eyebrow">架构审阅 · SVX</div>
+<h1>SVX 实现图解</h1>
+<p>从导出输入到实际运行，从一次 API 调用到最终的 SystemVerilog 操作。</p>
+<nav class="impl-map" aria-label="实现阶段">
+<a href="#export"><b>导出时</b><span>工程输入 → 解析 → 生成物</span></a>
+<a href="#startup"><b>启动与退出</b><span>仿真器 → 运行库 → Python</span></a>
+<div><b>运行时</b><span><a href="#objects">调用与对象</a> · <a href="#fields">字段与 Ref</a> ·
+<a href="#concurrency">调度与通道</a> · <a href="#services">仿真服务</a></span></div>
+</nav>
+<p class="impl-note">源码摘录在构建时读取。生成样本标明来源；「回归」链接展示断言，
+不是本次网页构建重新跑过的仿真。路径图省略无关辅助操作，不代表性能测量。</p>"""]
+    anchors = defaultdict(set)
+    lines_by_source = {}
+    for topic in topics:
+        topic_id = escape(topic["id"])
+        body.append(f'<section class="impl-topic" id="{topic_id}"><div class="eyebrow">'
+                    f'{escape(topic["stage"])}</div><h2>{escape(topic["title"])}</h2>'
+                    f'<p>{escape(topic["question"])}</p>')
+        for case in topic["cases"]:
+            if case.get("optional") == "uvmx" and not has_uvmx:
+                continue
+            case_id = escape(case["id"])
+            body.append(f'<article class="impl-case" id="{case_id}"><h3><a href="#{case_id}">'
+                        f'{escape(case["title"])}</a></h3>'
+                        f'<pre class="impl-entry"><code>{escape(case["entry"])}</code></pre>'
+                        '<ol class="impl-flow" aria-label="执行路径">')
+            for layer, action in case["steps"]:
+                body.append(f'<li><b>{escape(layer)}</b><span>{escape(action)}</span></li>')
+            body.append(f'</ol><p>{escape(case["detail"])}</p>')
+            if "generated" in case:
+                sample = case["generated"]
+                body.append(f'<figure class="impl-sample"><figcaption>{escape(sample["label"])}</figcaption>'
+                            '<pre class="highlight" tabindex="0"><code>'
+                            + code_html(sample["code"], "systemverilog") + '</code></pre>'
+                            f'<p>{escape(sample["note"])}</p></figure>')
+            body.append('<div class="impl-refs">')
+            for label, name, marker, count in case["refs"]:
+                source = Path(name)
+                url = source_link(source)
+                if url is None:
+                    raise ValueError(f"{case_id}: unavailable source {source}")
+                if source not in lines_by_source:
+                    lines_by_source[source] = (ROOT / source).read_text(encoding="utf-8").splitlines()
+                lines = lines_by_source[source]
+                matches = [i for i, line in enumerate(lines) if marker in line]
+                if len(matches) != 1:
+                    raise ValueError(f"{case_id}: {source}: found {len(matches)} lines with {marker!r}; expected one")
+                first = matches[0]
+                if not 0 < count <= len(lines) - first:
+                    raise ValueError(f"{case_id}: {source}:{first + 1}: invalid excerpt length {count}")
+                anchors[source].add(first + 1)
+                excerpt = code_html('\n'.join(lines[first:first + count]), filename=source.name)
+                body.append(f'<details><summary>{escape(label)}'
+                            f'<span>{escape(name)}:{first + 1}</span></summary>'
+                            f'<a href="{escape(url)}#L{first + 1}">查看完整文件</a>'
+                            f'<pre class="highlight" tabindex="0"><code>{excerpt}</code></pre></details>')
+            body.append('</div></article>')
+        body.append('</section>')
+    return '\n'.join([*body, '</div>']), headings, anchors
 
 
 def build(output: Path) -> dict:
@@ -186,6 +261,8 @@ def build(output: Path) -> dict:
         nav += '<div class="nav-group"><p>参考资料</p>'
         nav += '<a href="' + relative('docs/README.html', current) + '">文档地图 <span>↗</span></a>'
         nav += '<a href="' + relative('docs/SVX_GENERATION_WORKFLOW.html', current) + '">生成与增量构建 <span>↗</span></a>'
+        implementation_active = ' aria-current="page"' if current == IMPLEMENTATION_PAGE else ""
+        nav += f'<a href="{relative(IMPLEMENTATION_PAGE, current)}"{implementation_active}>SVX 实现图解</a>'
         if has_uvmx:
             nav += '<a href="' + relative('uvmx.html', current) + '">UVMX 实现图解 <span>↗</span></a>'
         nav += '<a href="' + relative(destination(Path("docs/SVX_API_REFERENCE.md")), current) + '">API Reference <span>↗</span></a></div>'
@@ -197,11 +274,13 @@ def build(output: Path) -> dict:
                 if 0 <= index < len(chapter_list):
                     pager += f'<a href="{relative(f"learn/{index:02}.html", current)}"><small>{label}</small>{escape(chapter_list[index][0])}<span>→</span></a>'
         source_label = f'<span class="source-path">{escape(str(source))}</span>' if source else ""
+        extra_styles = (f'<link rel="stylesheet" href="{relative("assets/implementation.css", current)}">'
+                        if current == IMPLEMENTATION_PAGE else "")
         html = f'''<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="SVX Cookbook：由 SystemVerilog 调度的 Python 验证，从第一个入口到真实项目迁移。">
 <title>{escape(title)} · SVX Cookbook</title><link rel="stylesheet" href="{relative('assets/style.css', current)}">
-<link rel="stylesheet" href="{relative('assets/syntax.css', current)}"></head>
+<link rel="stylesheet" href="{relative('assets/syntax.css', current)}">{extra_styles}</head>
 <body data-root="{relative('index.html', current).removesuffix('index.html')}">
 <a class="skip" href="#main">跳转到正文</a>
 <header><button class="icon-button menu-toggle" aria-label="展开导航" aria-expanded="false">☰</button>
@@ -246,6 +325,11 @@ def build(output: Path) -> dict:
                             f'<summary><span class="prep-step-title">{escape(title)}</span></summary>'
                             '<div class="prep-guide-body">'
                             + content + '</div></details>')
+    guide_body, guide_headings, source_anchors = implementation_guide(
+        has_uvmx, lambda path: link(path.as_posix(), Path("README.md"), IMPLEMENTATION_PAGE)
+    )
+    shell("SVX 实现图解", guide_body, IMPLEMENTATION_PAGE, guide_headings,
+          source=Path("docs/site/implementation.json"))
     while queue:
         source = queue.popleft()
         if source in seen:
@@ -260,7 +344,8 @@ def build(output: Path) -> dict:
             title = source.name
             headings = []
             rendered = f'<h1>{escape(title)}</h1><p class="source-caption">{escape(source.as_posix())}</p>'
-            rendered += '<div class="code-block source-code"><div class="code-head"><span>源代码</span><button class="copy-code" aria-label="复制代码">复制</button></div><pre class="highlight"><code>' + code_html(text, filename=source.name) + '</code></pre></div>'
+            code = code_html(text, filename=source.name, anchors=source_anchors.get(source, ()))
+            rendered += '<div class="code-block source-code"><div class="code-head"><span>源代码</span><button class="copy-code" aria-label="复制代码">复制</button></div><pre class="highlight"><code>' + code + '</code></pre></div>'
         shell(title, rendered, current, headings, source=source)
 
     home = (HERE / "home.html").read_text(encoding="utf-8")

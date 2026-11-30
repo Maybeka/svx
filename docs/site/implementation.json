@@ -1,0 +1,1130 @@
+[
+  {
+    "id": "export",
+    "title": "从工程到桥接代码",
+    "stage": "导出时",
+    "question": "哪些输入只在导出时读取？生成物如何进入仿真？",
+    "cases": [
+      {
+        "id": "export-input",
+        "title": "沿用原工程的 filelist，按 package 选择",
+        "entry": "svx export --package export_driver_pkg -f examples/sv_export/design.f --out out",
+        "steps": [
+          [
+            "CLI",
+            "展开 filelist、宏与 include 路径"
+          ],
+          [
+            "前端",
+            "按需查找库文件并解析声明"
+          ],
+          [
+            "选择器",
+            "确定目标与基类关系"
+          ]
+        ],
+        "detail": "编译输入和导出目标是两件事：前者回答“看得见哪些定义”，后者回答“要生成谁的接口”。普通 package 选择不等于把所有 import 的类一并发布。库查找保留目录及扩展名优先级；不是枚举整棵库目录。选择按 package 展开时仍须检查成员签名，能找到声明不等于每种形状都可导出。",
+        "refs": [
+          [
+            "实现 · 编译配置",
+            "python/svx/compile_config.py",
+            "def import_compile_configuration(",
+            7
+          ],
+          [
+            "实现 · 库候选顺序",
+            "python/svx/sv_library_search.py",
+            "def resolve_library_file(",
+            9
+          ],
+          [
+            "回归 · 本包和导入包的边界",
+            "tests/python/test_sv_export_selection.py",
+            "def test_package_exports_owned_classes_not_imported_or_reexported_classes(",
+            6
+          ],
+          [
+            "回归 · 调整优先级改变选中的文件",
+            "tests/python/test_sv_library_search.py",
+            "def test_reordering_selects_original_first_candidate(",
+            5
+          ]
+        ]
+      },
+      {
+        "id": "export-output",
+        "title": "直接导出不是先 inspect，再从磁盘重读 manifest",
+        "entry": "svx export …  →  inheritance.json + Python mirrors + SV bridges",
+        "steps": [
+          [
+            "发现",
+            "从声明构造内存中的 manifest"
+          ],
+          [
+            "生成器",
+            "生成 Python、SV 和 filelist"
+          ],
+          [
+            "编译 / 启动",
+            "编译 SV，按需加载 Python bootstrap"
+          ]
+        ],
+        "detail": "默认直接导出把发现结果传给生成器，同时把 manifest 写入输出目录。它不是运行用户的仿真，也不会因为生成了一段分派代码就立即调用它。显式指定的 Python 声明模块会在发现阶段被导入；这与启动仿真时装载生成的 Python 绑定不同。--audit 或 --incremental 走其他路径；集成布局的源码替换应按 CLI 打印的清单执行，避免重复编译原定义。",
+        "refs": [
+          [
+            "实现 · 直接路径的选择条件",
+            "python/svx/cli.py",
+            "direct = not (getattr(args, 'audit'",
+            9
+          ],
+          [
+            "实现 · 向生成器传入同一模型",
+            "python/svx/cli.py",
+            "_generate_inheritance(generation, StringIO(), {}, {}, discovered_manifest=manifest,",
+            5
+          ],
+          [
+            "回归 · 比较两种路径的生成物",
+            "tests/python/test_direct_export.py",
+            "def test_direct_and_audited_exports_generate_identical_code(",
+            9
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    "id": "startup",
+    "title": "启动与执行上下文",
+    "stage": "建立会话",
+    "question": "同一个 Python 模块，为什么可以在导入时登记测试，却不能在顶层调用 delay？",
+    "cases": [
+      {
+        "id": "startup-session",
+        "title": "从 testbench 进入第一个 Python 测试",
+        "entry": "svx_init() → svx_load(module) → svx_start(export_name)",
+        "steps": [
+          [
+            "SystemVerilog",
+            "传入 SV 包的运行时 ABI 和产品版本"
+          ],
+          [
+            "C++",
+            "核对版本，准备嵌入式 CPython 与 _svx_native"
+          ],
+          [
+            "Python",
+            "核对 SvTypes 能力，创建编解码会话并装载生成产物"
+          ],
+          [
+            "SystemVerilog",
+            "初始化提交后导入测试模块，按导出名启动受管调用"
+          ]
+        ],
+        "detail": "初始化分为准备和提交：原生层先校验 SV 包，Python 层再检查 native ABI、产品版本与 SvTypes 能力，创建 CodecSession(retain_objects=False)。需要生成产物时，SVX_BOOTSTRAP 与 SVX_ARTIFACT_MANIFEST 二选一；准备失败不能留下一个可用的半初始化会话。svx_load 只导入模块，@svx.export 在导入时登记函数；svx_start 先查导出名，再进入受管调用，故重命名导出后应传登记名而不是猜函数名。结束时由 svx_shutdown 清理进程、注册表和会话；STOPPED 不等于可以再次初始化。",
+        "refs": [
+          [
+            "握手：校验 SV 端 ABI",
+            "svx_runtime/src/python_runtime.cpp",
+            "if (sv_runtime_abi_version != svx::SVX_SV_RUNTIME_ABI_VERSION)",
+            7
+          ],
+          [
+            "会话：创建公开的 SvTypes CodecSession",
+            "python/svx/runtime.py",
+            "session = session_type(retain_objects=False)",
+            8
+          ],
+          [
+            "入口：检查导出名再执行",
+            "sv/svx_init.sv",
+            "task automatic svx_start(string export_name);",
+            7
+          ],
+          [
+            "用例：完整的启动与关闭顺序",
+            "tests/integration/tb_wait_isolation.sv",
+            "svx_init();",
+            5
+          ]
+        ]
+      },
+      {
+        "id": "startup-context",
+        "title": "一个等待返回时，恢复哪份 Python 状态？",
+        "entry": "PythonProcess::exec() / ExecutionContext / ScopedDpiScope",
+        "steps": [
+          [
+            "C++",
+            "切换到当前仿真子进程的 PyThreadState"
+          ],
+          [
+            "Python",
+            "在受管入口内调用原语；function 回调另行禁止阻塞"
+          ],
+          [
+            "DPI",
+            "暂切到 svx_pkg 的 scope，调用 SV 导出任务"
+          ],
+          [
+            "C++",
+            "回到 Python 前还原当前调用者的 evaluator，退出时还原 scope"
+          ]
+        ],
+        "detail": "仿真进程可以在同一个宿主线程上依次挂起，再以不同于嵌套调用的次序恢复。ExecutionContext 因而以 PyThreadState* 为键，记录进程索引和上一个上下文；不能用 OS 线程号认领 Python 栈。DPI scope 是另一种状态：它决定调用哪个 SV 包里的导出，ScopedDpiScope 会保存和还原它。模块顶层、用户自建线程都不是受管仿真入口。即使已经进入受管回调，若入口来自 SV function，delay、阻塞通道操作等仍不合法；应把耗时操作移至 task。",
+        "refs": [
+          [
+            "子进程：切换 evaluator 再调用 Python",
+            "svx_runtime/src/process.cpp",
+            "const auto parent_identity = prev == nullptr",
+            6
+          ],
+          [
+            "嵌套：按 evaluator 找到之前的上下文",
+            "svx_runtime/src/context.cpp",
+            "ExecutionContext::ExecutionContext(",
+            8
+          ],
+          [
+            "边界：还原调用者的 DPI scope",
+            "svx_runtime/src/sv_dpi.cpp",
+            "~ScopedDpiScope() {",
+            5
+          ],
+          [
+            "负例：在 function 回调中请求 task 或延时",
+            "tests/integration/function_context_negative.py",
+            "def prohibited(vif):",
+            5
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    "id": "objects",
+    "title": "方法、构造与对象身份",
+    "stage": "跨语言对象",
+    "question": "一次看似本地的方法调用，怎样找到另一种语言里的同一个对象？",
+    "cases": [
+      {
+        "id": "member-call",
+        "title": "普通 function 与定时 task",
+        "entry": "从 Driver(Int(10)) 出发：先读 status()，再调用 advance(Int(20), previous, total)。",
+        "steps": [
+          [
+            "Python",
+            "镜像把接收者编号、方法的规范 ID 与实参交给 invoke_sv"
+          ],
+          [
+            "SvTypes",
+            "按声明的方向检查实参，打包请求；inout 带入初值"
+          ],
+          [
+            "C++ / DPI",
+            "按 function 或 task 选择入口，把对象编号和请求送到 SV"
+          ],
+          [
+            "SystemVerilog",
+            "原生 advance 等待 2 ns，保存旧 count，写新 count 和 total"
+          ],
+          [
+            "Python",
+            "正常返回后解码响应，将 previous 和 total 分别写回 10、25"
+          ]
+        ],
+        "detail": "status 是不消耗仿真时间的 function：初始 count=10，返回 11。advance 是 task，#2ns 发生在 SV 本体。previous 是 output，不需要调用方给旧值；total 是 inout，带入 5，加 20 得到 25。此时 count=20，下一次 status() 返回 21。这里的 output/inout 是返回时写回，不是调用期间共享的 Ref。",
+        "refs": [
+          [
+            "调用与结果",
+            "examples/sv_export/entry.py",
+            "driver = Driver(Int(10))",
+            7
+          ],
+          [
+            "区分两种 DPI 路径",
+            "python/svx/inheritance.py",
+            "return _native.inheritance_call_sv(object_id, method_id, request, function=True)",
+            6
+          ],
+          [
+            "原生方法",
+            "examples/sv_export/drivers.sv",
+            "function int status(); return super.status() + 1;",
+            7
+          ],
+          [
+            "错误响应不写回",
+            "tests/python/test_checked_sv_call.py",
+            "def test_malformed_response_does_not_publish_any_standard_output",
+            8
+          ]
+        ]
+      },
+      {
+        "id": "object-construction",
+        "title": "构造期间先认出接收者",
+        "entry": "若原生父类构造期间就调用虚方法，Python 子类的 __init__ 此时可能尚未返回。",
+        "steps": [
+          [
+            "Python",
+            "生成镜像把正在初始化的 self 交给 _create_sv_with_direct_mirror"
+          ],
+          [
+            "SV 工厂",
+            "把 object_id 交给 svx_constructor_ids::prepare，再执行 new()"
+          ],
+          [
+            "SV 镜像",
+            "若有早期回调，从当前构造上下文取 ID，注册 this 并请求 Python 预留接收者"
+          ],
+          [
+            "Python",
+            "将同一 ID 绑定到原来的 self；构造结果不一致则撤销绑定并作废视图"
+          ]
+        ],
+        "detail": "对象编号用于关联两端接收者，不是类名，也不是把 Python 对象传给 SV 的指针。直接镜像路径的测试记录了一个反例：早期绑定 91，工厂却返回 92。此时不能挑一个编号继续运行；两个编号都要清理，已取得的字段视图也不能再读。此测试用替身注入了不一致，而非一次普通构造的预期结果。",
+        "refs": [
+          [
+            "生成的 Python 构造入口",
+            "examples/cross_language_inheritance/generated/python/svx_mirror/example_driver_pkg.py",
+            "# Allocate the complete paired SV target",
+            3
+          ],
+          [
+            "生成的 SV 工厂",
+            "examples/cross_language_inheritance/generated/inheritance_mirrors.sv",
+            "function BaseDriver _svx__core_construct",
+            6
+          ],
+          [
+            "注册早期接收者",
+            "examples/cross_language_inheritance/generated/inheritance_mirrors.sv",
+            "this.__svx_remote_object_id = __svx_construction_context_type::current_id(this);",
+            8
+          ],
+          [
+            "回滚与失效断言",
+            "tests/python/test_direct_receiver_reservation.py",
+            "assert closed == [91, 92]",
+            4
+          ]
+        ]
+      },
+      {
+        "id": "python-override",
+        "title": "SV 父类，Python 子类",
+        "entry": "SV 持有 BaseDriver 类型的句柄，执行 driver.drive()；真正的覆盖实现在 PythonDriver。",
+        "steps": [
+          [
+            "Python",
+            "创建 PythonDriver 并以 example.driver 的名字发布配对对象"
+          ],
+          [
+            "SystemVerilog",
+            "取回原生父类句柄，虚调用命中生成的 BaseDriver 镜像"
+          ],
+          [
+            "生成 SV",
+            "按接收者编号及 BaseDriver#drive 启动任务回调，并等待完成"
+          ],
+          [
+            "Python",
+            "运行 PythonDriver.drive；svx.delay(2, 'ns') 让仿真时间前进"
+          ],
+          [
+            "SystemVerilog",
+            "原调用恢复；testbench 核对正好过去 2 ns"
+          ]
+        ],
+        "detail": "方法 ID 指向 SV 父类声明的槽位，不代表一定执行父类方法体。由动态接收者选择 Python 覆盖，而 SV 中的调用仍是普通虚调用。该例的父类 drive 本体会报错，因此回调若误落回原生父类，测试不会假阳性通过。",
+        "refs": [
+          [
+            "覆盖体",
+            "examples/cross_language_inheritance/python_checks.py",
+            "def drive(self):",
+            4
+          ],
+          [
+            "生成的任务回调",
+            "examples/cross_language_inheritance/generated/inheritance_mirrors.sv",
+            "_svx__ref_lease::begin_call(_svx__ref_state",
+            6
+          ],
+          [
+            "父类本体是失败哨兵",
+            "examples/cross_language_inheritance/tb.sv",
+            "$fatal(2, \"BaseDriver.drive must be overridden",
+            2
+          ],
+          [
+            "时间断言",
+            "examples/cross_language_inheritance/tb.sv",
+            "`SVX_GET_OBJECT(example_driver_pkg::BaseDriver",
+            6
+          ]
+        ]
+      },
+      {
+        "id": "sv-override",
+        "title": "Python 父类，SV 子类",
+        "entry": "Python 调用 BaseMonitor(9).sample()，为什么既执行 SV 的覆盖体，又执行 Python 父类？",
+        "steps": [
+          [
+            "SV 工厂",
+            "注册 BaseMonitorFactory#(SvCounter)，为配对对象创建具体实现"
+          ],
+          [
+            "Python",
+            "在投影视图上调用 sample()，请求路由到对应 SV 端点"
+          ],
+          [
+            "SystemVerilog",
+            "虚调用选中 SvCounter.sample；其中 super.sample() 显式进入生成的父类代理"
+          ],
+          [
+            "Python",
+            "父类 BaseMonitor.sample 返回 17；SV 再加 25，Python 调用方收到 42"
+          ]
+        ],
+        "detail": "此处 super.sample() 的方向是 SV → Python。生成的代理用 py://…/BaseMonitor#sample 回调拥有原方法体的父类；不是在 Python 镜像上再发起一次同样的虚调用。相同示例还覆盖 task：SvCounter.notify 调用 super.notify()，Python 侧的 notified 变为真。",
+        "refs": [
+          [
+            "具体 SV 子类",
+            "examples/python_owned_inheritance/tb.sv",
+            "virtual function int sample();",
+            8
+          ],
+          [
+            "生成的父类代理",
+            "examples/python_owned_inheritance/generated/inheritance_mirrors.sv",
+            "response = svx_inheritance_call_python_function(this.__svx_remote_object_id",
+            6
+          ],
+          [
+            "Python 父类本体",
+            "examples/python_owned_inheritance/base_monitor.py",
+            "def sample(self):",
+            5
+          ],
+          [
+            "返回值与状态断言",
+            "examples/python_owned_inheritance/python_test.py",
+            "monitor = BaseMonitor(9)",
+            5
+          ]
+        ]
+      },
+      {
+        "id": "alternating-super",
+        "title": "四层交替继承里的 super",
+        "entry": "从 SV 的 A，经 Python 的 B、SV 的 C，最终构造 Python 的 D。",
+        "steps": [
+          [
+            "D · Python",
+            "读取 A 已初始化的 count=11，再把同一字段设为 31"
+          ],
+          [
+            "C · SV",
+            "c_check 看到 31，将 count 改为 37；trigger_base_check 发起虚调用"
+          ],
+          [
+            "B · Python",
+            "覆盖方法 base_check 先执行 super().base_check()，选中 A"
+          ],
+          [
+            "A · SV",
+            "原生父类方法对 count 加 10；返回 B 后再加 1，最终为 48"
+          ]
+        ],
+        "detail": "虚调用和显式选父类走的是两条不同路径：前者按接收者选择覆盖体，后者调用特定祖先的方法体，避免再次进入当前覆盖。31、37、48 都是同一个原生 A.count 的前后值。这里的 D 在 Python 源码中声明为 D(C, B)；例子验证的是这条已声明的交替链，不是任意多重继承图。",
+        "refs": [
+          [
+            "A 的原始方法体",
+            "tests/integration/tb_alternating_chain.sv",
+            "virtual task base_check();",
+            3
+          ],
+          [
+            "C 的原生写入",
+            "tests/integration/tb_alternating_chain.sv",
+            "task c_check();",
+            8
+          ],
+          [
+            "B 的显式父类调用",
+            "tests/integration/alternating_chain_test.py",
+            "def base_check(self):",
+            5
+          ],
+          [
+            "D 的共享状态断言",
+            "tests/integration/alternating_chain_test.py",
+            "self.count.value = 31",
+            8
+          ]
+        ]
+      },
+      {
+        "id": "handle-identity",
+        "title": "原生类句柄与受限 VIF",
+        "entry": "将 TaggedPacket 和 virtual example_bus_if.master 传给 Python，再交还 SV。",
+        "steps": [
+          [
+            "SystemVerilog",
+            "将类句柄编码为目标类型加对象编号；已有端点重用编号"
+          ],
+          [
+            "Python · 类",
+            "把 Packet 的 RemoteRef 当作不透明引用原样返回，不复制对象字段"
+          ],
+          [
+            "Python · VIF",
+            "Master 视图校验目标类型，只提供该视图生成的操作；write_data 写入接口"
+          ],
+          [
+            "SystemVerilog",
+            "比较返回的包句柄；再经返回的 VIF 写入，验证仍指向原接口"
+          ]
+        ],
+        "detail": "这两类引用都携带目标类型与编号，但 Python 能做的事不同。外部类句柄不凭一个编号开放任意成员；此例的 VIF 则有生成的 read、write、write_data 方法。测试不是比较序列化后的字段：它直接检查 returned_packet != source 是否成立，并在原 bus 上读回两次写入。",
+        "refs": [
+          [
+            "已有原生对象复用编号",
+            "sv/svx_inheritance.sv",
+            "if (endpoints[index].value == value) begin",
+            7
+          ],
+          [
+            "VIF 视图校验与绑定",
+            "examples/foreign_handles/generated/python/svx_vif/example_bus_if/master.py",
+            "def __init__(self, reference):",
+            8
+          ],
+          [
+            "受限接口操作",
+            "examples/foreign_handles/python_api.py",
+            "bus.write_data(0x5C)",
+            3
+          ],
+          [
+            "句柄与接口的往返断言",
+            "examples/foreign_handles/tb.sv",
+            "returned_packet = portal.retain_packet(source);",
+            8
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    "id": "fields",
+    "title": "字段与引用",
+    "stage": "运行期",
+    "question": "写一个字段、改一个元素、传一个 ref，最后改的是哪一块 SV 存储？",
+    "cases": [
+      {
+        "id": "fields-whole",
+        "title": "整字段赋值",
+        "entry": "driver.count.value = 9",
+        "steps": [
+          [
+            "Python",
+            "对镜像 Driver 的 count 设置新值 9"
+          ],
+          [
+            "SvTypes",
+            "按 Int 编码 9，把空路径与 set 交给绑定的字段存储"
+          ],
+          [
+            "SVX",
+            "按对象 ID 和声明字段 ID 调用 @svx_field_set"
+          ],
+          [
+            "SV",
+            "找到实际接收者，用该字段的 packer 解包并写入其 count"
+          ]
+        ],
+        "detail": "改变的是 SV 实例已有的 count，不是给 Python 镜像新增同名属性。空路径 set 直接传 SvTypes 的值字节，不用嵌套操作的 SVXF 信封，也不需要先读旧值。只有显式绑定的投影字段才走这条路。",
+        "refs": [
+          [
+            "调用现场",
+            "tests/integration/editable_fields_entry.py",
+            "driver.count.value = 9",
+            7
+          ],
+          [
+            "整值快速路径",
+            "python/svx/field_storage.py",
+            "if not path and operation == \"set\":",
+            6
+          ],
+          [
+            "生成的整字段写入（同机制的 calls）",
+            "examples/register_lab/generated/inheritance.sv",
+            "\"sv://register_policy_pkg/RegisterPolicy.calls@svx_field_set\": begin",
+            9
+          ],
+          [
+            "对象 ID 与未绑定字段的对照",
+            "tests/python/test_field_storage.py",
+            "def test_selected_svtypes_fields_bind_to_svx_object_storage():",
+            17
+          ]
+        ]
+      },
+      {
+        "id": "fields-nested",
+        "title": "只写一个叶子",
+        "entry": "value.record.rows['left'][1].value = 51",
+        "steps": [
+          [
+            "Python",
+            "在投影 struct 字段 value.record 上直接选中 rows['left'][1]，不先读取整个 struct 的 .value 快照"
+          ],
+          [
+            "SvTypes",
+            "形成 member(rows)、key('left')、index(1)；只打包 Int(51)"
+          ],
+          [
+            "SVX",
+            "直接编码 SvTypes 路径段；用 SVXF 二进制信封发送一次局部写"
+          ],
+          [
+            "SV",
+            "核对成员、解码字符串键、检查键和下标，再将 51 写到选中的 int"
+          ]
+        ],
+        "detail": "普通原生字段与双向 Ref 共用 _field_operation_wire：逐段读取 FieldPath，成员名编码为 UTF-8，下标为小端 64 位整数，关联键沿用 SvTypes 给出的字节。只有兼容自定义 FieldTransport 的文本接口仍使用 JSON。@svx_field_operation 收到的是二进制，不是 JSON，也不是每深入一层就发一次请求。field_key_1 来自键字节，path_index[2] 是第三段路径中的下标，不是固定写第 2 个元素。写入不需要读取或重写另一行；测试验证 rows['right'] 仍是 [43, 44]。这是普通路径写入，不是在借用动态元素的 ref。",
+        "refs": [
+          [
+            "应用：左行与右行的断言",
+            "tests/integration/sv_field_mirror_test.py",
+            "assert value.record.rows['left'][1].value == 42",
+            8
+          ],
+          [
+            "Ref 复用同一编码器",
+            "python/svx/_ref_continuation.py",
+            "return _field_operation_wire(self.path, operation, self.payload)",
+            1
+          ],
+          [
+            "路径与操作的编码职责",
+            "python/svx/field_storage.py",
+            "def _field_operation_wire(path: FieldPath, operation: str, payload: bytes | None) -> bytes:",
+            8
+          ],
+          [
+            "生成器的三段路径断言",
+            "tests/python/test_field_storage.py",
+            "assert 'operation.path_member[0] == \"rows\"' in text",
+            8
+          ],
+          [
+            "实际生成文件中的单层下标写入",
+            "examples/register_lab/generated/inheritance.sv",
+            "this.history[operation.path_index[0]] = field_wire;",
+            4
+          ],
+          [
+            "生成样本 · deep_record 测试类型",
+            "tests/integration/field_projection_types.py",
+            "def deep_record(",
+            2
+          ],
+          [
+            "生成样本 · 实际使用的生成函数",
+            "python/svx/inheritance.py",
+            "def _emit_sv_deep_field_access(",
+            8
+          ]
+        ],
+        "generated": {
+          "label": "实际生成 · 嵌套叶子写入分支（摘录）",
+          "code": "else if (operation.code == 1 && operation.has_payload) begin\n  int field_wire;\n  field_offset = 0;\n  svtypes_pkg::int_packer::unpack(field_wire, operation.payload, field_offset);\n  svx_require_unpacked_all(\"sv://field_owner_pkg/Base.record\", \"field write\", \"field leaf\", field_offset, operation.payload.size());\n  this.record.rows[field_key_1][operation.path_index[2]] = field_wire;\n  ok = 1;",
+          "note": "取自当前 _emit_sv_deep_field_access(deep_record(), \"this.record\", \"sv://field_owner_pkg/Base.record\") 的源码输出，已去除外层缩进。语义上对应 SV 的 this.record.rows[\"left\"][1] = 51;，不是对这行赋值表达式做字符串求值。"
+        }
+      },
+      {
+        "id": "fields-augment",
+        "title": "加一为什么先读",
+        "entry": "self.calls.value += 1",
+        "steps": [
+          [
+            "Python",
+            "先求值 calls.value，取得当前整数"
+          ],
+          [
+            "SV",
+            "@svx_field_read 将该实例的 this.calls 打包返回"
+          ],
+          [
+            "Python",
+            "对返回的数值加 1，触发 .value 的写入"
+          ],
+          [
+            "SV",
+            "@svx_field_set 解包新整数，更新同一实例的 this.calls"
+          ]
+        ],
+        "detail": "同样写回当前字段，= 9 不依赖旧值，而这里的 += 1 是一次读、一次 Python 加法、一次写。不能把它理解为生成了 this.calls++，也不能把跨边界的两次访问当作同步原语。示例的下一行 local_checks 是 PythonPolicy 自己声明的字段，语法相同不代表存储位置相同。",
+        "refs": [
+          [
+            "真实计数器自增",
+            "examples/register_lab/extensions.py",
+            "self.calls.value += 1",
+            4
+          ],
+          [
+            "读取实际字段",
+            "examples/register_lab/generated/inheritance.sv",
+            "\"sv://register_policy_pkg/RegisterPolicy.calls@svx_field_read\": begin",
+            11
+          ],
+          [
+            "写回实际字段",
+            "examples/register_lab/generated/inheritance.sv",
+            "\"sv://register_policy_pkg/RegisterPolicy.calls@svx_field_set\": begin",
+            8
+          ]
+        ]
+      },
+      {
+        "id": "fields-directions",
+        "title": "值参数何时写回",
+        "entry": "receiver.outer_inout(actual_value, inner)",
+        "steps": [
+          [
+            "SV",
+            "从 actual_value = 3 开始，以指定方向调用 Python 覆盖方法"
+          ],
+          [
+            "Python",
+            "input / inout 取得入口值；output 的形参不读取调用者旧值"
+          ],
+          [
+            "Python → SV",
+            "根据 inner 的方向把形参再次传入原生方法，原生方法写 9 并查看 actual_value"
+          ],
+          [
+            "SV",
+            "每一层 output / inout 只在该层正常返回时向已选目的地写回"
+          ]
+        ],
+        "detail": "input 的形参可在被调方修改，但不写回；output 只出，inout 先入再出。两层函数把四种方向两两组合：最内层赋 9 后立即观察最外层 actual_value，只有外层、内层都是 ref 时才立刻看见 9，其余此时仍看见 3。这个观察点比只比对最终结果更能区分别名和复制。",
+        "refs": [
+          [
+            "原生方法的写与观察",
+            "tests/integration/ref_direction_matrix.sv",
+            "function void inner_input(input int value);",
+            12
+          ],
+          [
+            "Python 按方向转发",
+            "tests/integration/ref_direction_matrix_entry.py",
+            "def forward(self, value: svtypes.Ref[svtypes.Int], mode: svtypes.Int):",
+            10
+          ],
+          [
+            "4 × 4 方向矩阵的判定",
+            "tests/integration/ref_direction_matrix_tb.sv",
+            "expected = inner == 0 ? (outer == 1 ? 4 : 3) : 9;",
+            6
+          ]
+        ]
+      },
+      {
+        "id": "fields-ref",
+        "title": "Ref 双向活别名",
+        "entry": "receiver.outer_task_ref(actual_value, 3)",
+        "steps": [
+          [
+            "SV → Python",
+            "以实际变量绑定 ref 形参，Python 收到限本次调用使用的 Ref[Int]"
+          ],
+          [
+            "Python",
+            "传载体 value 而不是 value.value；转发给 self.task_ref(value)"
+          ],
+          [
+            "Python → SV",
+            "生成的类型化入口把原始 SV 左值传给原生 ref int，而不是发送 3 的副本"
+          ],
+          [
+            "SV",
+            "原生任务写 9；另一进程可在 #1ns 等待期间看到 9，随后原生任务将它加到 10"
+          ]
+        ],
+        "detail": "对调用者，两种入口都是同步调用；function 不得等待仿真时间，task 可在返回前推进仿真时间。返回、异常或取消会结束相应借用。可以保存 Python 名字，但不能用它在形参失效后继续读写原槽或其子字段；先前取得的独立值仍可使用。已通过 ref 写入的值不是待提交的 copyout。const ref 禁止通过此槽写入。例中是原本就由 SV 传入的根变量；Python 用队列、动态数组或关联数组元素去申请 SV ref 时默认禁止，显式启用也要求整个借用期间保持路径稳定。",
+        "refs": [
+          [
+            "入口的 ref 和 const ref 登记",
+            "python/svx/_ref_dispatch.py",
+            "name: (bridge._svtypes_codec(spec), direction == 'const ref')",
+            7
+          ],
+          [
+            "根 Ref 转发",
+            "tests/integration/ref_direction_matrix_entry.py",
+            "def outer_task_ref(self, value: svtypes.Ref[svtypes.Int], mode: svtypes.Int):",
+            13
+          ],
+          [
+            "原生任务写入并等待",
+            "tests/integration/ref_direction_matrix.sv",
+            "task task_ref(ref int value);",
+            4
+          ],
+          [
+            "另一进程在任务尚未返回时校验",
+            "tests/integration/ref_direction_matrix_tb.sv",
+            "if (actual_value != (outer == 3 && inner == 3 ? 9 : 3))",
+            11
+          ]
+        ]
+      },
+      {
+        "id": "fields-ref-frame",
+        "title": "谁持有左值，谁能进入 DPI？",
+        "entry": "def outer_ref(self, value: svtypes.Ref[svtypes.Int], …): value.value = 9",
+        "steps": [
+          ["SV 调用栈", "保留实际 ref 左值，启动受管回调"],
+          ["RefFrame 工作线程", "执行同步 Python；写 .value 时排入操作请求并等待回复"],
+          ["仿真器所属线程 / SV", "处理请求；在持有原生 ref 的栈上实际写入，再交回结果"],
+          ["RefFrame 工作线程", "收到应答后继续；退出时关闭这次借用"]
+        ],
+        "detail": "RefFrame 的私有工作线程允许 Python 保留自己的调用栈，不是让它接管仿真调度。只有仿真器所属线程进入 DPI。耗时任务可以有在 SV 内部运行的类型化持有者与服务循环，持有者的 ref 仍是活左值；Python 只持临时槽绑定。实现不保留 DPI 参数的地址，也不把 C 指针或 SV 变量地址交给 Python。",
+        "refs": [
+          ["RefFrame · 私有线程与所有权约定", "python/svx/_ref_continuation.py", "class RefFrame(FixedSlotBorrows):", 8],
+          ["请求与应答 · 工作线程同步等待", "python/svx/_ref_continuation.py", "def _exchange(self, request):", 11],
+          ["恢复执行 · 由仿真器所属线程执行 native 服务", "python/svx/_ref_continuation.py", "# Only the owning simulator thread may enter native services.", 9],
+          ["生成的 SV 持有者 · 接收实际 ref 形参", "python/svx/inheritance.py", "def _emit_sv_ref_holder(method:", 10]
+        ]
+      }
+    ]
+  },
+  {
+    "id": "concurrency",
+    "title": "仿真调度与通道",
+    "stage": "等待与取消",
+    "question": "两个 Python 分支都在等，谁推进仿真时间？停止一个分支会不会误伤另一个？",
+    "cases": [
+      {
+        "id": "concurrency-race",
+        "title": "等待第一个完成的分支，并取消其余分支",
+        "entry": "group = svx.fork_join_any([fast, slow]); group.kill()",
+        "steps": [
+          [
+            "Python",
+            "校验可调用对象与延时值，保留数值和单位"
+          ],
+          [
+            "C++",
+            "保留各子进程的 Python callable，请 SV 在当前调用者的进程树中启动它们"
+          ],
+          [
+            "SystemVerilog",
+            "fork 启动分支，delay_svx 用 # 等待仿真时间"
+          ],
+          [
+            "Python",
+            "join_any 返回时其余分支仍在，显式 kill 请求取消并等清理"
+          ]
+        ],
+        "detail": "join 等全部子进程，join_any 等首个完成者。join_none 不让出调度：SV 同步预留进程索引并返回组；父进程首次等待或结束后，子进程才运行。若子进程调用的 SV task 先写字段再延时，实际写入发生在该子分支的调度域。kill 先发出取消，再等待清理，不抢占纯 Python 死循环。delay 使用 SV 仿真时间，默认单位 ns，包精度为 1 ps。",
+        "refs": [
+          [
+            "调度：join 与 join_any",
+            "sv/svx_inheritance.sv",
+            "task automatic _svx__wait_members(",
+            5
+          ],
+          [
+            "非阻塞启动：预留索引，在真实 SV 分支开始执行",
+            "sv/svx_fork.sv",
+            "job.index = svx_proc_man::add(null);",
+            5
+          ],
+          [
+            "延时：在原调度域等待，取消只作用于本次等待",
+            "sv/svx_timing.sv",
+            "// A separate supervisor confines disable fork",
+            8
+          ],
+          [
+            "取消：先通知子进程，再等待退出",
+            "svx_runtime/src/process.cpp",
+            "SVX process cannot wait for its own group to stop",
+            8
+          ],
+          [
+            "断言：先看到 fast，kill 后看到 slow 的 finally",
+            "tests/integration/wait_isolation_test.py",
+            "group = svx.fork_join_any([fast, slow])",
+            4
+          ]
+        ]
+      },
+      {
+        "id": "concurrency-channel",
+        "title": "跟踪一条有类型的消息及其阻塞接收者",
+        "entry": "svx.channel(name).put(item) / get(codec) / peek(codec)",
+        "steps": [
+          [
+            "Python",
+            "按 SvTypes 编解码约定构造带类型描述的 payload"
+          ],
+          [
+            "DPI",
+            "将负载交给具名通道，传入受管进程索引"
+          ],
+          [
+            "SystemVerilog",
+            "核对首次绑定的类型描述，把句柄送入有界 mailbox"
+          ],
+          [
+            "Python",
+            "按指定类型还原值；阻塞等待也可被本进程的取消请求唤醒"
+          ]
+        ],
+        "detail": "同名通道共用一个 SV mailbox，不是 Python 内存队列。首次写入绑定 kind、content type、统一类型名、编码指纹和二进制版本。get 取走消息，peek 返回快照而不移除。空消息的数据是零字节；队列没有消息时 try_get 才返回 None。默认容量 1024，队列满时 try_put 返回 False，put 等待空位。阻塞收发在调用者所在的 SV 调度域执行，只与该进程的取消事件竞争；已经入队的消息不因发送者退出而撤回。",
+        "refs": [
+          [
+            "通道：保存类型绑定与有界 mailbox",
+            "sv/svx_channel.sv",
+            "mailbox #(chandle) fifo = new(SVX_CHANNEL_CAPACITY);",
+            7
+          ],
+          [
+            "检查：类型绑定冲突的比较条件",
+            "sv/svx_channel.sv",
+            "if (kind != bound_kind || content_type != bound_content_type ||",
+            8
+          ],
+          [
+            "接口：typed get 与 peek",
+            "python/svx/channel.py",
+            "def get(self, cls: type[T] | Any) -> T:",
+            6
+          ],
+          [
+            "断言：取消左侧不影响右侧接收者",
+            "tests/integration/wait_isolation_test.py",
+            "left_group.kill()",
+            8
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    "id": "services",
+    "title": "仿真服务与可选集成",
+    "stage": "访问仿真器",
+    "question": "读取 HDL 值、解析运行参数、记录波形，分别由谁持有状态？",
+    "cases": [
+      {
+        "id": "services-signal",
+        "title": "区分信号读写、强制驱动与订阅缓存",
+        "entry": "svx_init_with_signal_declarations(module) → signal.read() / subscribe()",
+        "steps": [
+          [
+            "Python",
+            "在启动声明模块中绑定 HDL 路径和 SvTypes codec"
+          ],
+          [
+            "VPI",
+            "初始化提交前核对对象类型、位宽和符号属性"
+          ],
+          [
+            "VPI",
+            "read 直接取样；write、force、release 分别执行写值、强制和释放"
+          ],
+          [
+            "C++",
+            "注册 cbValueChange，采初值并将通知复制到本订阅的缓存"
+          ]
+        ],
+        "detail": "write 是一次 deposit，不能保证覆盖 HDL 后续驱动；force 保持强制值，release 解除强制，但并不承诺所有对象立即恢复旧值。subscribe 是显式的“最近一次通知值”，既不运行 Python 回调，也不保存边沿历史；同一调度区内刚写完时，订阅可能尚未更新，要直接采样应调用 signal.read()。四态 codec 可保留 X/Z，二态读取遇到未知值会报错。用 with 或 close() 单独解除订阅，关闭一个句柄不会关闭同一路径上的其他订阅。",
+        "refs": [
+          [
+            "声明：testbench 指定启动声明模块",
+            "examples/hierarchical_signal_access/tb.sv",
+            "svx_init_with_signal_declarations(",
+            7
+          ],
+          [
+            "后端：force 与 release 的不同 VPI 操作",
+            "svx_runtime/src/signal_dpi.cpp",
+            "extern \"C\" int svx_vpi_signal_force(",
+            8
+          ],
+          [
+            "订阅：注册 VPI 值变化通知",
+            "svx_runtime/src/signal_dpi.cpp",
+            "cb.reason = cbValueChange;",
+            7
+          ],
+          [
+            "断言：直接读与尚未同步的订阅",
+            "tests/integration/signal_subscription_test.py",
+            "def immediate():",
+            6
+          ]
+        ]
+      },
+      {
+        "id": "services-arguments",
+        "title": "从真实 argv 取值，不把字符串自动当数字",
+        "entry": "svx.simulator_info() / svx.plusargs['COUNT']",
+        "steps": [
+          [
+            "VPI",
+            "用 vpi_get_vlog_info 读取产品、版本和参数"
+          ],
+          [
+            "C++",
+            "复制 argv 字符串并缓存，避免长期引用仿真器的临时数据"
+          ],
+          [
+            "Python",
+            "包装不可变 SimulatorInfo，并按首次出现的精确参数名建立索引"
+          ],
+          [
+            "调用方",
+            "区分未提供、无值与显式数值，根据业务类型转换"
+          ]
+        ],
+        "detail": "这条路径不经过 SV 的 $value$plusargs；信息在模拟器内惰性读取并缓存，测试模块导入期就可以读取。+COUNT=0008 得到原串 '0008'，+FLAG 与 +EMPTY= 都得到空串，缺少名字返回 None。名字区分大小写，重复取首个，只按第一个等号拆分；键含点号时使用下标。判断参数是否出现用成员检查，不要用 if value 混淆空串和缺省。",
+        "refs": [
+          [
+            "VPI：获得和复制参数",
+            "svx_runtime/src/simulator_dpi.cpp",
+            "if (!vpi_get_vlog_info(&info)) return 0;",
+            8
+          ],
+          [
+            "Python：不可变信息对象",
+            "python/svx/simulator.py",
+            "@dataclass(frozen=True, slots=True)",
+            8
+          ],
+          [
+            "解析：保留首值和原始字符串",
+            "python/svx/_plusargs.py",
+            "name, _, value = argument[1:].partition('=')",
+            5
+          ],
+          [
+            "断言：前导零、空值与缺省",
+            "tests/integration/simulator_info_entry.py",
+            "assert type(svx.plusargs.COUNT) is str",
+            7
+          ]
+        ]
+      },
+      {
+        "id": "services-waveform",
+        "title": "暂停录制与切换文件，不中断仿真",
+        "entry": "svx.waveform.capabilities() → begin(path, scopes=[(scope, depth)])",
+        "steps": [
+          [
+            "C++",
+            "初始化时探测可选波形桥的 ABI 和 scope 校验服务"
+          ],
+          [
+            "Python",
+            "传入文件及至少一个模块路径、深度"
+          ],
+          [
+            "DPI",
+            "先验证参数和模块 scope，再转发录制命令"
+          ],
+          [
+            "SystemVerilog",
+            "可选编译宏启用 FSDB 系统任务"
+          ]
+        ],
+        "detail": "未编入兼容后端时，capabilities() 为空，不能把某种波形格式视为 SVX 的必备能力。pause 与 resume 只改变录制状态，不会暂停仿真，也不会补录间隔内的历史。switch_file 换目标文件而延续当前选择，add_scope 增加选择；要完全更换观察范围，先 finish，再 begin。已有例子先记录一个模块、切文件后加入子模块，再结束并用另一组 scope 重新开始。",
+        "refs": [
+          [
+            "能力：缺少后端时返回空集",
+            "python/svx/waveform.py",
+            "return _CAPABILITIES if enabled else frozenset()",
+            1
+          ],
+          [
+            "检查：先验证所有 scope",
+            "svx_runtime/src/sv_dpi.cpp",
+            "for (const auto &scope : scopes) validate_waveform_scope",
+            7
+          ],
+          [
+            "命令：映射到可选系统任务",
+            "sv/svx_waveform.sv",
+            "1: $fsdbDumpfile(path);",
+            7
+          ],
+          [
+            "用例：换文件、增加范围并结束",
+            "examples/waveform_control/python_test.py",
+            "wave.switch_file(output / 'continued.fsdb')",
+            8
+          ]
+        ]
+      },
+      {
+        "id": "services-uvmx",
+        "optional": "uvmx",
+        "title": "可选 UVMX：先注册 Python 测试，再交给原有 run_test",
+        "entry": "uvmx_init(python_module) → uvm_pkg::run_test()",
+        "steps": [
+          [
+            "Python",
+            "@uvm_test 登记 canonical_id、factory_name 和已编译的 SV 基类"
+          ],
+          [
+            "SystemVerilog",
+            "uvmx_init 并行发布与消费 typed registration，读到 finished 为止"
+          ],
+          [
+            "UVM",
+            "为声明注册基于 BASE 的 factory wrapper，然后按常规规则选择测试"
+          ],
+          [
+            "SVX",
+            "选中 Python 测试时才构造回调对象，按 phase 区分 function 与 task"
+          ]
+        ],
+        "detail": "incubator/uvmx 是建立在 SVX 上的可选包，基本运行时不依赖它。并行生产和消费注册记录可防止测试数量超过通道容量时卡住；uvmx_init 返回前注册已经完成。原 SV test 和 Python test 都由原有 UVM factory 选取；复用已编译的基类不要求每新增一个 Python test 都生成 SV 类。桥先执行基类 phase；四个配置阶段通过 function 回调，run_phase 通过 task 回调，桥在 Python run_phase 周围 raise/drop objection。它没有替代 UVM 的调度或结束策略。",
+        "refs": [
+          [
+            "注册：并行发布并消费声明",
+            "incubator/uvmx/sv/uvmx_bridge.sv",
+            "svx_start(\"uvmx.bootstrap.publish_tests\");",
+            8
+          ],
+          [
+            "记录：写出类型化元数据",
+            "incubator/uvmx/python/uvmx/bootstrap.py",
+            "for declaration in declared_tests():",
+            8
+          ],
+          [
+            "阶段：run_phase 的 objection 边界",
+            "incubator/uvmx/sv/uvmx_factory.sv",
+            "virtual task run_phase(uvm_phase phase);",
+            6
+          ],
+          [
+            "用例：注册完成后才进入原有 run_test",
+            "incubator/uvmx/examples/peer_test_selection/tb.sv",
+            "$display(\"UVMX_REGISTRATION_COMPLETE\");",
+            7
+          ]
+        ]
+      }
+    ]
+  }
+]
