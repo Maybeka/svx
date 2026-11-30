@@ -1,0 +1,1 @@
+{"specs": {"outputs/wheels/pyslang-12.2.0-cp311-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl": {"kind": "wheel", "wheel": [{"name": "pyslang.abi3.so", "result": {"is_abi3": true, "is_abi3_baseline_compatible": true, "baseline": "3.11", "computed": "3.11", "non_abi3_symbols": [], "future_abi3_objects": {}}}]}}}

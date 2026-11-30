@@ -1,0 +1,6 @@
+Historical comparison from before license notices were embedded.
+Repeated with centos7/rebuild.sh on the prepared CentOS 7 build directory.
+SHA-256 matched the first build for both wheels.
+
+a9fbfe75661ffe702ef1de81f6f2e741ea76d3c1f3cc0ea8f0544b819a485a2f  nanobind_backend-1.0.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
+d4be59dede031f0388020274d12b1cef6ca78adce5835270accf46a7390389d1  pyslang-12.2.0-cp311-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl

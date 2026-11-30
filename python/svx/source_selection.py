@@ -326,7 +326,7 @@ def _capture_selection(paths, **options):
 def validate_selection(proof, expected_context):
     """Fresh content and native header lookup observations; no shared file cache."""
     import pyslang
-    from pyslang import SourceLocation, SourceManager
+    from pyslang import SourceLibrary, SourceLocation, SourceManager
     from .sv_library_search import resolve_library_file
 
     try:
@@ -347,6 +347,9 @@ def validate_selection(proof, expected_context):
             files[item['path']] = item['sha256']
         if not set(expected_context['sources']) <= set(files):
             return False
+        # pyslang 12's binding requires a SourceLibrary rather than None.
+        # An unnamed library has no include directories, preserving native lookup.
+        library = SourceLibrary() if proof['includes'] else None
         manager = SourceManager()
         for directory in expected_context['include_dirs']:
             manager.addUserDirectories(directory)
@@ -358,7 +361,7 @@ def validate_selection(proof, expected_context):
                     or not isinstance(query['system'], bool) or query['selected'] not in files):
                 return False
             parent = manager.readSource(query['parent'])
-            selected = manager.readHeader(query['path'], SourceLocation(parent.id, 0), None, query['system'])
+            selected = manager.readHeader(query['path'], SourceLocation(parent.id, 0), library, query['system'])
             if str(Path(manager.getRawFileName(selected.id)).resolve()) != query['selected']:
                 return False
         for query in proof['libraries']:

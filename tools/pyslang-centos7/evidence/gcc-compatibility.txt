@@ -1,0 +1,7 @@
+  FAILED: source/CMakeFiles/slang_slang.dir/driver/Driver.cpp.o
+  /job/src/slang/source/../include/slang/util/Hash.h:148:65: error: 'struct std::hash<std::filesystem::path>' has no member named 'operator()'
+root-bundle/rootfs/opt/rh/devtoolset-11/root/usr/include/c++/11/bits/fs_path.h: OK
+patching file /opt/rh/devtoolset-11/root/usr/include/c++/11/bits/fs_path.h
+Hunk #1 succeeded at 1361 (offset -55 lines).
+  [21/153] Building CXX object source/CMakeFiles/slang_slang.dir/driver/Driver.cpp.o
+cf740614040425a343442de71ebbfb17337cb1a98d14399d765c38375c15de6e  root-bundle/rootfs/opt/rh/devtoolset-11/root/usr/include/c++/11/bits/fs_path.h

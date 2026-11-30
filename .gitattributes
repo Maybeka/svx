@@ -1,0 +1,3 @@
+# Preserve the bytes embedded in the CentOS dependency wheels.
+tools/pyslang-centos7/licenses/** -text
+tools/pyslang-centos7/licenses/common/gcc-runtime-exception.txt whitespace=-blank-at-eof

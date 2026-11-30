@@ -245,8 +245,13 @@ def _inline_active_source_includes(tree, source: str, *, root_buffer=None, inser
         edits = [(offset, offset, text) for offset, text in (insertions or {}).get(buffer, ())]
         for span, child in includes.get(buffer, ()):
             start, end = span.start.offset, span.end.offset
-            filename = manager.getRawFileName(child)
+            # Physical include paths must not depend on the generator's cwd.
+            filename = str(manager.getFullPath(child))
             parent = str(manager.getFileName(span.end))
+            if parent == manager.getRawFileName(buffer):
+                physical_parent = manager.getFullPath(buffer)
+                if physical_parent.is_absolute():
+                    parent = str(physical_parent)
             line = manager.getLineNumber(span.end)
             text = ('\n`line 1 ' + json.dumps(filename, ensure_ascii=False) + ' 0\n' +
                     expand(child, (*active, buffer)) + '\n`line ' + str(line) + ' ' +

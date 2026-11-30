@@ -1,0 +1,275 @@
+[
+  {
+    "path": "cpython312.tgz",
+    "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261124/cpython-3.12.16%2B20261124-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz",
+    "sha256": "7e1adaea26c959d13aa1120be1ae62a1ea1bb52adcb382679fffe9217e22adff"
+  },
+  {
+    "path": "deps/boost_regex.tgz",
+    "url": "https://codeload.github.com/MikePopoloski/regex/tar.gz/2b3ac0834f31086c6e3c0e0ceb8516e427d5c39d",
+    "sha256": "5674d9802e115d3ed12c9a1301716f7f0debabf46478449f1112e2a21e6eeecf"
+  },
+  {
+    "path": "deps/fmt.tgz",
+    "url": "https://codeload.github.com/fmtlib/fmt/tar.gz/1be298e1bd68957e4cd352e1f676f00e07dcfb57",
+    "sha256": "d041f836d9b2a3c1c0fe3cce81ffe6a4a257028faa2f4af0dd20d7e58b493766"
+  },
+  {
+    "path": "deps/nanobind.tgz",
+    "url": "https://codeload.github.com/wjakob/nanobind/tar.gz/db4827f06f6f1680e5d4004c95fc8d69299dba8b",
+    "sha256": "60c350b2d64cdf2c1d8e46433d38dba0fb69ba118f9077c1c7e74228e6dec1e0"
+  },
+  {
+    "path": "deps/robin_map.tgz",
+    "url": "https://codeload.github.com/Tessil/robin-map/tar.gz/4ec1bf19c6a96125ea22062f38c2cf5b958e448e",
+    "sha256": "4968947bd2e908854481519ec422823af4161a286ff1e16943293b753e80cb3f"
+  },
+  {
+    "path": "deps/tomlplusplus.tgz",
+    "url": "https://codeload.github.com/marzer/tomlplusplus/tar.gz/30172438cee64926dc41fdd9c11fb3ba5b2ba9de",
+    "sha256": "291254ffe7f2433f90deef878d0d9335534a350a958ea23ecf511b7b2277bf7f"
+  },
+  {
+    "path": "gcc-lwg3657.patch",
+    "url": "https://github.com/gcc-mirror/gcc/commit/e3c5e8360b4e4799e1e2daf74282629248690f23.patch",
+    "sha256": "e1a7e54b23c52d11521ad84c36c3857a1d6d2a66e68db0b3d95d771f03f017fe"
+  },
+  {
+    "path": "image-config.json",
+    "url": "https://quay.io/v2/pypa/manylinux2014_x86_64/blobs/sha256:99af2f45872b0f7805a46d0d58f2053924c373504662afc7832f848b9ad4febc",
+    "sha256": "99af2f45872b0f7805a46d0d58f2053924c373504662afc7832f848b9ad4febc"
+  },
+  {
+    "path": "image.json",
+    "url": "https://quay.io/v2/pypa/manylinux2014_x86_64/manifests/sha256:e41a4e96b1e908740d0664bcaba34455a81c7219f0c0b3e093abdc058a52f551",
+    "sha256": "e41a4e96b1e908740d0664bcaba34455a81c7219f0c0b3e093abdc058a52f551"
+  },
+  {
+    "path": "image/03a3caaa85bfdd95fa73b46d9b48c5c8e3999431b599de45184179446b35f8b1.tgz",
+    "url": "https://quay.io/v2/pypa/manylinux2014_x86_64/blobs/sha256:03a3caaa85bfdd95fa73b46d9b48c5c8e3999431b599de45184179446b35f8b1",
+    "sha256": "03a3caaa85bfdd95fa73b46d9b48c5c8e3999431b599de45184179446b35f8b1"
+  },
+  {
+    "path": "image/072948b67c4e28cf4fdc6468345197761e0135a0c1c820f97394cfb48be6869b.tgz",
+    "url": "https://quay.io/v2/pypa/manylinux2014_x86_64/blobs/sha256:072948b67c4e28cf4fdc6468345197761e0135a0c1c820f97394cfb48be6869b",
+    "sha256": "072948b67c4e28cf4fdc6468345197761e0135a0c1c820f97394cfb48be6869b"
+  },
+  {
+    "path": "image/0af4049630144c83c0e191baa909f7a47c7c227049f4e54deb5872a1f20c46e1.tgz",
+    "url": "https://quay.io/v2/pypa/manylinux2014_x86_64/blobs/sha256:0af4049630144c83c0e191baa909f7a47c7c227049f4e54deb5872a1f20c46e1",
+    "sha256": "0af4049630144c83c0e191baa909f7a47c7c227049f4e54deb5872a1f20c46e1"
+  },
+  {
+    "path": "image/1b423eaae3812cd701cc16dd4c725c32664d0da318ce89e79f1380707e076539.tgz",
+    "url": "https://quay.io/v2/pypa/manylinux2014_x86_64/blobs/sha256:1b423eaae3812cd701cc16dd4c725c32664d0da318ce89e79f1380707e076539",
+    "sha256": "1b423eaae3812cd701cc16dd4c725c32664d0da318ce89e79f1380707e076539"
+  },
+  {
+    "path": "image/38a0a7002152b0baed754736077bf92511fd45912c531d3cee39a8ca601bc71b.tgz",
+    "url": "https://quay.io/v2/pypa/manylinux2014_x86_64/blobs/sha256:38a0a7002152b0baed754736077bf92511fd45912c531d3cee39a8ca601bc71b",
+    "sha256": "38a0a7002152b0baed754736077bf92511fd45912c531d3cee39a8ca601bc71b"
+  },
+  {
+    "path": "image/413a548af55022dbb0282c38cbfed1bc3f36bdf5119fc342608027125b4fa534.tgz",
+    "url": "https://quay.io/v2/pypa/manylinux2014_x86_64/blobs/sha256:413a548af55022dbb0282c38cbfed1bc3f36bdf5119fc342608027125b4fa534",
+    "sha256": "413a548af55022dbb0282c38cbfed1bc3f36bdf5119fc342608027125b4fa534"
+  },
+  {
+    "path": "image/49dff0899f6341b15653ffd32ee7ce98129698725de3f9dfaebc7b0f01aa679f.tgz",
+    "url": "https://quay.io/v2/pypa/manylinux2014_x86_64/blobs/sha256:49dff0899f6341b15653ffd32ee7ce98129698725de3f9dfaebc7b0f01aa679f",
+    "sha256": "49dff0899f6341b15653ffd32ee7ce98129698725de3f9dfaebc7b0f01aa679f"
+  },
+  {
+    "path": "image/4c7781df4d3b1533a5b6f0de6b9f742eaa364b573fc86a8fed65369feddbfdef.tgz",
+    "url": "https://quay.io/v2/pypa/manylinux2014_x86_64/blobs/sha256:4c7781df4d3b1533a5b6f0de6b9f742eaa364b573fc86a8fed65369feddbfdef",
+    "sha256": "4c7781df4d3b1533a5b6f0de6b9f742eaa364b573fc86a8fed65369feddbfdef"
+  },
+  {
+    "path": "image/56256183fb31c01f2cd601f612e6c66539f1574cdafcedd7a79174975c1c49b9.tgz",
+    "url": "https://quay.io/v2/pypa/manylinux2014_x86_64/blobs/sha256:56256183fb31c01f2cd601f612e6c66539f1574cdafcedd7a79174975c1c49b9",
+    "sha256": "56256183fb31c01f2cd601f612e6c66539f1574cdafcedd7a79174975c1c49b9"
+  },
+  {
+    "path": "image/5e508c366ff8c4f721d975a46f49e4c8991850735493f1f90ba66ae25562e3d0.tgz",
+    "url": "https://quay.io/v2/pypa/manylinux2014_x86_64/blobs/sha256:5e508c366ff8c4f721d975a46f49e4c8991850735493f1f90ba66ae25562e3d0",
+    "sha256": "5e508c366ff8c4f721d975a46f49e4c8991850735493f1f90ba66ae25562e3d0"
+  },
+  {
+    "path": "image/72d0bae82fbe123d3091b61986f2307384604faa0b037b734354d82f94c2b833.tgz",
+    "url": "https://quay.io/v2/pypa/manylinux2014_x86_64/blobs/sha256:72d0bae82fbe123d3091b61986f2307384604faa0b037b734354d82f94c2b833",
+    "sha256": "72d0bae82fbe123d3091b61986f2307384604faa0b037b734354d82f94c2b833"
+  },
+  {
+    "path": "image/8dbb165ce591d1e9df9faed8e86c83f7c19bf7d875a916ef485eb547131390b0.tgz",
+    "url": "https://quay.io/v2/pypa/manylinux2014_x86_64/blobs/sha256:8dbb165ce591d1e9df9faed8e86c83f7c19bf7d875a916ef485eb547131390b0",
+    "sha256": "8dbb165ce591d1e9df9faed8e86c83f7c19bf7d875a916ef485eb547131390b0"
+  },
+  {
+    "path": "image/a78077926d42cdb525ef5c6effd8be5870723ef25b51ebc5aa846dc094d1f5a7.tgz",
+    "url": "https://quay.io/v2/pypa/manylinux2014_x86_64/blobs/sha256:a78077926d42cdb525ef5c6effd8be5870723ef25b51ebc5aa846dc094d1f5a7",
+    "sha256": "a78077926d42cdb525ef5c6effd8be5870723ef25b51ebc5aa846dc094d1f5a7"
+  },
+  {
+    "path": "image/b77b2bcdcb0dc5ec73eb8395b3d1c562b2e4eaffc25f35227fffe293702472a5.tgz",
+    "url": "https://quay.io/v2/pypa/manylinux2014_x86_64/blobs/sha256:b77b2bcdcb0dc5ec73eb8395b3d1c562b2e4eaffc25f35227fffe293702472a5",
+    "sha256": "b77b2bcdcb0dc5ec73eb8395b3d1c562b2e4eaffc25f35227fffe293702472a5"
+  },
+  {
+    "path": "image/be4eda26970cd62fa08874cda676c25b4e8ad70df99a1ab91e2448d34f2dfab3.tgz",
+    "url": "https://quay.io/v2/pypa/manylinux2014_x86_64/blobs/sha256:be4eda26970cd62fa08874cda676c25b4e8ad70df99a1ab91e2448d34f2dfab3",
+    "sha256": "be4eda26970cd62fa08874cda676c25b4e8ad70df99a1ab91e2448d34f2dfab3"
+  },
+  {
+    "path": "image/c44af3e9e19ff88d602fdd7b04790ddc7906891b57286d2fcb177844f99200bc.tgz",
+    "url": "https://quay.io/v2/pypa/manylinux2014_x86_64/blobs/sha256:c44af3e9e19ff88d602fdd7b04790ddc7906891b57286d2fcb177844f99200bc",
+    "sha256": "c44af3e9e19ff88d602fdd7b04790ddc7906891b57286d2fcb177844f99200bc"
+  },
+  {
+    "path": "image/c6e19f0b1f8fd37e4bc2ae6ebd7a376af954a8031114ee25de213b08d36744ab.tgz",
+    "url": "https://quay.io/v2/pypa/manylinux2014_x86_64/blobs/sha256:c6e19f0b1f8fd37e4bc2ae6ebd7a376af954a8031114ee25de213b08d36744ab",
+    "sha256": "c6e19f0b1f8fd37e4bc2ae6ebd7a376af954a8031114ee25de213b08d36744ab"
+  },
+  {
+    "path": "image/c86c9f065b11f49285abfc12a08a1b1bb14eb246106dd07b7e95aeec34d69589.tgz",
+    "url": "https://quay.io/v2/pypa/manylinux2014_x86_64/blobs/sha256:c86c9f065b11f49285abfc12a08a1b1bb14eb246106dd07b7e95aeec34d69589",
+    "sha256": "c86c9f065b11f49285abfc12a08a1b1bb14eb246106dd07b7e95aeec34d69589"
+  },
+  {
+    "path": "image/c9c7639830408981e15d2bde076b158ef18ddb0eeb4ab4f9b4c8bc758ea15aab.tgz",
+    "url": "https://quay.io/v2/pypa/manylinux2014_x86_64/blobs/sha256:c9c7639830408981e15d2bde076b158ef18ddb0eeb4ab4f9b4c8bc758ea15aab",
+    "sha256": "c9c7639830408981e15d2bde076b158ef18ddb0eeb4ab4f9b4c8bc758ea15aab"
+  },
+  {
+    "path": "image/d568742bf67064a39d9c12c32bc93d92fa2e5ce4166fc36d37c85fd8c2fd7834.tgz",
+    "url": "https://quay.io/v2/pypa/manylinux2014_x86_64/blobs/sha256:d568742bf67064a39d9c12c32bc93d92fa2e5ce4166fc36d37c85fd8c2fd7834",
+    "sha256": "d568742bf67064a39d9c12c32bc93d92fa2e5ce4166fc36d37c85fd8c2fd7834"
+  },
+  {
+    "path": "image/e4eb9bbdba15b44b93fd699870c25a20c4d1cc483ee73ba8ee18c1447918315f.tgz",
+    "url": "https://quay.io/v2/pypa/manylinux2014_x86_64/blobs/sha256:e4eb9bbdba15b44b93fd699870c25a20c4d1cc483ee73ba8ee18c1447918315f",
+    "sha256": "e4eb9bbdba15b44b93fd699870c25a20c4d1cc483ee73ba8ee18c1447918315f"
+  },
+  {
+    "path": "image/e572fce07a304cb5c438b52144422b60faeb0fd0c27441e71649d191c2f3a6b7.tgz",
+    "url": "https://quay.io/v2/pypa/manylinux2014_x86_64/blobs/sha256:e572fce07a304cb5c438b52144422b60faeb0fd0c27441e71649d191c2f3a6b7",
+    "sha256": "e572fce07a304cb5c438b52144422b60faeb0fd0c27441e71649d191c2f3a6b7"
+  },
+  {
+    "path": "image/ebbf9b56ac54caede98cfb1e159793b8bafa11565ab62ddbb5e2443aaf13fccf.tgz",
+    "url": "https://quay.io/v2/pypa/manylinux2014_x86_64/blobs/sha256:ebbf9b56ac54caede98cfb1e159793b8bafa11565ab62ddbb5e2443aaf13fccf",
+    "sha256": "ebbf9b56ac54caede98cfb1e159793b8bafa11565ab62ddbb5e2443aaf13fccf"
+  },
+  {
+    "path": "image/ec7e347fb2144b9340cbc23a714df25c7808ecfdef7e92a712e1d804d138160e.tgz",
+    "url": "https://quay.io/v2/pypa/manylinux2014_x86_64/blobs/sha256:ec7e347fb2144b9340cbc23a714df25c7808ecfdef7e92a712e1d804d138160e",
+    "sha256": "ec7e347fb2144b9340cbc23a714df25c7808ecfdef7e92a712e1d804d138160e"
+  },
+  {
+    "path": "image/f48cc15ad49392c243533780d706dbe654e790f34cc80e75f590cd6a2d42af1c.tgz",
+    "url": "https://quay.io/v2/pypa/manylinux2014_x86_64/blobs/sha256:f48cc15ad49392c243533780d706dbe654e790f34cc80e75f590cd6a2d42af1c",
+    "sha256": "f48cc15ad49392c243533780d706dbe654e790f34cc80e75f590cd6a2d42af1c"
+  },
+  {
+    "path": "pip/auditwheel-6.4.2-py3-none-any.whl",
+    "url": "https://files.pythonhosted.org/packages/d6/66/d790dc341d93c80e1ee61f2580177d7ee2e3e16dc100c36889b8bd176acf/auditwheel-6.4.2-py3-none-any.whl",
+    "sha256": "4302ae79dcff242e799a37173cfeeae727d0924843eca4b3f622d3bcb28de2db"
+  },
+  {
+    "path": "pip/cmake-3.31.6-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+    "url": "https://files.pythonhosted.org/packages/59/e8/096984b89133681533650b9078c5ed1c5c9b534e869b5487f22d4de1935c/cmake-3.31.6-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+    "sha256": "1c8b05df0602365da91ee6a3336fe57525b137706c4ab5675498f662ae1dbcec"
+  },
+  {
+    "path": "pip/nanobind-3.0.1-py3-none-any.whl",
+    "url": "https://files.pythonhosted.org/packages/1c/cf/261b8281d410d99b22ce47559ce56f98c7548dccf8c25ed70a51fbf42d1f/nanobind-3.0.1-py3-none-any.whl",
+    "sha256": "4b49491fe8bf483a5e0342125b8fe56237e490ba642c7e296170b8cd256a7764"
+  },
+  {
+    "path": "pip/ninja-1.11.1.4-py3-none-manylinux_2_12_x86_64.manylinux2010_x86_64.whl",
+    "url": "https://files.pythonhosted.org/packages/eb/7a/455d2877fe6cf99886849c7f9755d897df32eaf3a0fba47b56e615f880f7/ninja-1.11.1.4-py3-none-manylinux_2_12_x86_64.manylinux2010_x86_64.whl",
+    "sha256": "096487995473320de7f65d622c3f1d16c3ad174797602218ca8c967f51ec38a0"
+  },
+  {
+    "path": "pip/packaging-25.0-py3-none-any.whl",
+    "url": "https://files.pythonhosted.org/packages/20/12/38679034af332785aac8774540895e234f4d07f7545804097de4b666afd8/packaging-25.0-py3-none-any.whl",
+    "sha256": "29572ef2b1f17581046b3a2227d5c611fb25ec70ca1ba8554b24b0e69331a484"
+  },
+  {
+    "path": "pip/pathspec-0.12.1-py3-none-any.whl",
+    "url": "https://files.pythonhosted.org/packages/cc/20/ff623b09d963f88bfde16306a54e12ee5ea43e9b597108672ff3a408aad6/pathspec-0.12.1-py3-none-any.whl",
+    "sha256": "a0d503e138a4c123b27490a4f7beda6a01c6f288df0e4a8b79c7eb0dc7b4cc08"
+  },
+  {
+    "path": "pip/pyelftools-0.32-py3-none-any.whl",
+    "url": "https://files.pythonhosted.org/packages/af/43/700932c4f0638c3421177144a2e86448c0d75dbaee2c7936bda3f9fd0878/pyelftools-0.32-py3-none-any.whl",
+    "sha256": "013df952a006db5e138b1edf6d8a68ecc50630adbd0d83a2d41e7f846163d738"
+  },
+  {
+    "path": "pip/scikit_build_core-0.11.6-py3-none-any.whl",
+    "url": "https://files.pythonhosted.org/packages/43/49/ec16b3db6893db788ae35f98506ff5a9c25dca7eb18cc38ada8a4c1dc944/scikit_build_core-0.11.6-py3-none-any.whl",
+    "sha256": "ce6d8fe64e6b4c759ea0fb95d2f8a68f60d2df31c2989838633b8ec930736360"
+  },
+  {
+    "path": "proot",
+    "url": "https://proot.gitlab.io/proot/bin/proot",
+    "sha256": "90375de3807212b8f948ff98ed66020f7c9cf7ea447c8734f1af02a2643c8d26"
+  },
+  {
+    "path": "rpms/devtoolset-11-binutils-2.36.1-1.el7.2.x86_64.rpm",
+    "url": "https://vault.centos.org/7.9.2009/sclo/x86_64/rh/Packages/d/devtoolset-11-binutils-2.36.1-1.el7.2.x86_64.rpm",
+    "sha256": "dde2f4b967e4a379caf1c38f756029799d610d8911f0c13b1f4f94a5d7a93561"
+  },
+  {
+    "path": "rpms/devtoolset-11-gcc-11.2.1-9.1.el7.x86_64.rpm",
+    "url": "https://vault.centos.org/7.9.2009/sclo/x86_64/rh/Packages/d/devtoolset-11-gcc-11.2.1-9.1.el7.x86_64.rpm",
+    "sha256": "7049c0fdcee4412cf0e2570e2ed90e4879019aa58b9c7d1112e85260ead0ec30"
+  },
+  {
+    "path": "rpms/devtoolset-11-gcc-c++-11.2.1-9.1.el7.x86_64.rpm",
+    "url": "https://vault.centos.org/7.9.2009/sclo/x86_64/rh/Packages/d/devtoolset-11-gcc-c++-11.2.1-9.1.el7.x86_64.rpm",
+    "sha256": "adbf4b0743fa1227da7d93ef8236e20aa7ea5bda67965baadf782095bfee540f"
+  },
+  {
+    "path": "rpms/devtoolset-11-libstdc++-devel-11.2.1-9.1.el7.x86_64.rpm",
+    "url": "https://vault.centos.org/7.9.2009/sclo/x86_64/rh/Packages/d/devtoolset-11-libstdc++-devel-11.2.1-9.1.el7.x86_64.rpm",
+    "sha256": "b42d3c7ff9f4da0f7fedd354051b002fe68dbb56dc59c713c61bdf92773b3d9c"
+  },
+  {
+    "path": "slang.bundle",
+    "source": "https://github.com/MikePopoloski/slang.git",
+    "tag": "v12.2",
+    "commit": "1130e4d42f799d2915b3253dfa9ff429f8cd3e14",
+    "sha256": "8170cf318f4e21a5af9bba648c74bab3aff8d6781397c01b7fd3a54a0fc502de",
+    "tag_object": "e0cd2db0041e8be66aa3e7b0d8d76793f19b3461"
+  },
+  {
+    "path": "test/iniconfig-2.1.0-py3-none-any.whl",
+    "url": "https://files.pythonhosted.org/packages/2c/e1/e6716421ea10d38022b952c159d5161ca1193197fb744506875fbb87ea7b/iniconfig-2.1.0-py3-none-any.whl",
+    "sha256": "9deba5723312380e77435581c6bf4935c94cbfab9b1ed33ef8d238ea168eb760"
+  },
+  {
+    "path": "test/packaging-25.0-py3-none-any.whl",
+    "url": "https://files.pythonhosted.org/packages/20/12/38679034af332785aac8774540895e234f4d07f7545804097de4b666afd8/packaging-25.0-py3-none-any.whl",
+    "sha256": "29572ef2b1f17581046b3a2227d5c611fb25ec70ca1ba8554b24b0e69331a484"
+  },
+  {
+    "path": "test/pluggy-1.6.0-py3-none-any.whl",
+    "url": "https://files.pythonhosted.org/packages/54/20/4d324d65cc6d9205fabedc306948156824eb9f0ee1633355a8f7ec5c66bf/pluggy-1.6.0-py3-none-any.whl",
+    "sha256": "e920276dd6813095e9377c0bc5566d94c932c33b27a3e3945d8389c374dd4746"
+  },
+  {
+    "path": "test/pygments-2.19.2-py3-none-any.whl",
+    "url": "https://files.pythonhosted.org/packages/c7/21/705964c7812476f378728bdf590ca4b771ec72385c533964653c68e86bdc/pygments-2.19.2-py3-none-any.whl",
+    "sha256": "86540386c03d588bb81d44bc3928634ff26449851e99741617ecb9037ee5ec0b"
+  },
+  {
+    "path": "test/pytest-9.0.3-py3-none-any.whl",
+    "url": "https://files.pythonhosted.org/packages/d4/24/a372aaf5c9b7208e7112038812994107bc65a84cd00e0354a88c2c77a617/pytest-9.0.3-py3-none-any.whl",
+    "sha256": "2c5efc453d45394fdd706ade797c0a81091eccd1d6e4bccfcd476e2b8e0ab5d9"
+  },
+  {
+    "path": "umoci",
+    "url": "https://github.com/opencontainers/umoci/releases/download/v0.6.0/umoci.linux.amd64",
+    "sha256": "b51c267ec394499e42c6fde47f240b7b7dba57ea49df0b5acd304378b82a3b71"
+  }
+]

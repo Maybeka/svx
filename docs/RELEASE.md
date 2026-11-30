@@ -11,6 +11,7 @@ and version-pinned installation commands do not apply to current SVX.
 | Python | 3.11 or newer |
 | SvTypes | `>=1.6.0,<2.0.0` |
 | greenlet | `>=3.1,<4.0`, for internal synchronous constructor continuation |
+| pyslang | `>=12.2,<13`, only for source analysis and generation (the `manifest` extra) |
 | Simulator | SystemVerilog classes, DPI import/export, resumable exported DPI tasks and direct VPI C access |
 | Native toolchain | CMake 3.20+, C++20 compiler and matching Python development headers |
 
@@ -38,6 +39,15 @@ For source development, obtain the updated sibling checkout and install both pro
 python -m pip install -e ../svtypes
 python -m pip install -e '.[manifest]'
 ```
+
+The `manifest` extra installs pyslang and its `nanobind-backend` dependency.
+For an offline installation, provide wheels for both packages that match the
+target platform and Python interpreter. The backend wheel must match the
+interpreter ABI even when the pyslang wheel uses the stable ABI (`abi3`).
+
+For CentOS 7 x86_64 and CPython 3.12, see the
+[pyslang wheel build and installation guide](../tools/pyslang-centos7/README.md).
+It covers building the dependency wheels and publishing them with their checksums.
 
 Alternatively, install matching release artifacts that you have built or obtained:
 

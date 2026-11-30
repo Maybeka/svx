@@ -4,6 +4,9 @@ All notable changes to SVX are documented in this file.
 
 ## Unreleased
 
+- Require pyslang 12.2 or newer within major version 12 for the optional
+  `manifest` extra. Preserve include lookup replay and source locations with
+  the new bindings, and provide a CentOS 7 dependency wheel build recipe.
 - Reuse repeated held-variable Ref binding definitions through typed auxiliary
   mixins, retaining implicit receivers, live aliases and nonvirtual native calls.
   Keep unique binding shapes inline and preserve per-invocation state.

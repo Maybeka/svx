@@ -1,0 +1,17 @@
+pyslang-12.2.0-cp311-abi3-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl
+https://files.pythonhosted.org/packages/f6/ed/8a8cfe622d6986acba4cdc0e170c8070db7a902d636bc48b63b64b09da42/pyslang-12.2.0-cp311-abi3-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl
+PyPI SHA-256 = f05a9a9dd6a181f4fc0074e3f02b47b4373fc05ab88c3112d6abe321470ae7b4
+Wheel-Version: 1.0
+Generator: scikit-build-core 1.1.2
+Root-Is-Purelib: false
+Tag: cp311-abi3-manylinux_2_27_x86_64
+Tag: cp311-abi3-manylinux_2_28_x86_64
+
+nanobind_backend-1.0.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl
+https://files.pythonhosted.org/packages/b9/2c/7fb13ecb1e8c0c268e26c6bc44be4a7f51996b2a3c006749ce6fc4fd7da2/nanobind_backend-1.0.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl
+PyPI SHA-256 = 6aa9864050cc5fd1ff59d1f9b79740efa278515eed27af848efae07125c029b8
+Wheel-Version: 1.0
+Generator: scikit-build-core 1.0.3
+Root-Is-Purelib: false
+Tag: cp312-cp312-manylinux_2_27_x86_64
+Tag: cp312-cp312-manylinux_2_28_x86_64

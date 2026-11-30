@@ -1,0 +1,65 @@
+  -- Installing: /tmp/tmpt68fnprb/wheel/platlib/pyslang/./pyslang.abi3.so
+  -- Installing: /tmp/tmpt68fnprb/wheel/platlib/pyslang/./py.typed
+  -- Installing: /tmp/tmpt68fnprb/wheel/platlib/pyslang/./__init__.py
+  -- Installing: /tmp/tmpt68fnprb/wheel/platlib/pyslang/pyslang/
+  -- Installing: /tmp/tmpt68fnprb/wheel/platlib/pyslang/pyslang//ast.pyi
+  -- Installing: /tmp/tmpt68fnprb/wheel/platlib/pyslang/pyslang//syntax.pyi
+  -- Installing: /tmp/tmpt68fnprb/wheel/platlib/pyslang/pyslang//parsing.pyi
+  -- Installing: /tmp/tmpt68fnprb/wheel/platlib/pyslang/pyslang//analysis.pyi
+  -- Installing: /tmp/tmpt68fnprb/wheel/platlib/pyslang/pyslang//driver.pyi
+  -- Installing: /tmp/tmpt68fnprb/wheel/platlib/pyslang/pyslang//__init__.pyi
+  -- Up-to-date: /tmp/tmpt68fnprb/wheel/platlib/pyslang/.
+  -- Installing: /tmp/tmpt68fnprb/wheel/platlib/pyslang/./ast.pyi
+  -- Installing: /tmp/tmpt68fnprb/wheel/platlib/pyslang/./syntax.pyi
+  -- Installing: /tmp/tmpt68fnprb/wheel/platlib/pyslang/./parsing.pyi
+  -- Installing: /tmp/tmpt68fnprb/wheel/platlib/pyslang/./analysis.pyi
+  -- Installing: /tmp/tmpt68fnprb/wheel/platlib/pyslang/./driver.pyi
+  -- Installing: /tmp/tmpt68fnprb/wheel/platlib/pyslang/./__init__.pyi
+  *** Making wheel...
+  *** Created pyslang-12.2.0-cp311-abi3-linux_x86_64.whl
+  Building wheel for pyslang (pyproject.toml): finished with status 'done'
+  Created wheel for pyslang: filename=pyslang-12.2.0-cp311-abi3-linux_x86_64.whl size=4323608 sha256=7d427ccc9101378409119af5b74f1f869a13192b52bd386824c90557b077f987
+  Stored in directory: /tmp/pip-ephem-wheel-cache-lbi1_t3r/wheels/7c/ca/ef/a46d1e956e5b765b19b54f1d5b8c3def9ca95ec378bc1cf1ed
+Successfully built pyslang
+INFO:auditwheel.main_repair:Repairing pyslang-12.2.0-cp311-abi3-linux_x86_64.whl
+INFO:auditwheel.wheeltools:Previous filename tags: linux_x86_64
+INFO:auditwheel.wheeltools:New filename tags: manylinux_2_17_x86_64, manylinux2014_x86_64
+INFO:auditwheel.wheeltools:Previous WHEEL info tags: cp311-abi3-linux_x86_64
+INFO:auditwheel.wheeltools:New WHEEL info tags: cp311-abi3-manylinux_2_17_x86_64, cp311-abi3-manylinux2014_x86_64
+INFO:auditwheel.main_repair:
+Fixed-up wheel written to /job/wheels/pyslang-12.2.0-cp311-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
+
+nanobind_backend-1.0.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
+is consistent with the following platform tag:
+"manylinux_2_17_x86_64".
+
+The wheel references external versioned symbols in these
+system-provided shared libraries: libgcc_s.so.1 with versions
+{'GCC_3.0', 'GCC_3.4'}, libc.so.6 with versions {'GLIBC_2.4',
+'GLIBC_2.2.5', 'GLIBC_2.16', 'GLIBC_2.14'}, libstdc++.so.6 with
+versions {'CXXABI_1.3.3', 'CXXABI_1.3', 'CXXABI_1.3.2',
+'CXXABI_1.3.5', 'GLIBCXX_3.4'}
+
+This constrains the platform tag to "manylinux_2_17_x86_64". In order
+to achieve a more compatible tag, you would need to recompile a new
+wheel from source on a system with earlier versions of these
+libraries, such as a recent manylinux image.
+
+pyslang-12.2.0-cp311-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
+is consistent with the following platform tag:
+"manylinux_2_17_x86_64".
+
+The wheel references external versioned symbols in these
+system-provided shared libraries: libgcc_s.so.1 with versions
+{'GCC_3.0', 'GCC_3.4'}, libm.so.6 with versions {'GLIBC_2.2.5'},
+libc.so.6 with versions {'GLIBC_2.4', 'GLIBC_2.3', 'GLIBC_2.6',
+'GLIBC_2.2.5', 'GLIBC_2.14'}, libpthread.so.0 with versions
+{'GLIBC_2.2.5'}, libstdc++.so.6 with versions {'GLIBCXX_3.4.14',
+'CXXABI_1.3.3', 'CXXABI_1.3.7', 'GLIBCXX_3.4.15', 'CXXABI_1.3',
+'GLIBCXX_3.4.18', 'CXXABI_1.3.2', 'GLIBCXX_3.4.9', 'GLIBCXX_3.4.17',
+'GLIBCXX_3.4.19', 'GLIBCXX_3.4.11', 'CXXABI_1.3.5', 'GLIBCXX_3.4'}
+
+This constrains the platform tag to "manylinux_2_17_x86_64". In order
+to achieve a more compatible tag, you would need to recompile a new
+wheel from source on a system with earlier versions of these
+libraries, such as a recent manylinux image.

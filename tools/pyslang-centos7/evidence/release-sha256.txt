@@ -1,0 +1,5 @@
+Release wheels with embedded license notices.
+The local repackage and the CentOS 7 rebuild produced matching SHA-256 hashes.
+
+39ead026f784c9e24aae171b315546409141e4bcffea50c9cc7c1d8516b3bfdf  nanobind_backend-1.0.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
+7bea843f0b1206c722f66751d301551d99057cb3a813bb07108d9d21641c7828  pyslang-12.2.0-cp311-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl

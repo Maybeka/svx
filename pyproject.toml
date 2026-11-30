@@ -32,7 +32,7 @@ dev = [
   "pytest>=8",
 ]
 manifest = [
-  "pyslang>=11,<12",
+  "pyslang>=12.2,<13",
 ]
 docs = [
   "markdown-it-py>=3,<5",

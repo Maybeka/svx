@@ -1,0 +1,12 @@
+This wheel includes code from Boost.Regex and vendored Boost headers.
+See BSL-1.0.txt for the Boost Software License.
+
+Boost.Regex contains copyright notices for John Maddock, Eric Niebler,
+Garmin Ltd. or its subsidiaries, and other Boost contributors. The
+original per-file notices are in the pinned Boost.Regex source.
+
+Copyright for vendored Boost.Unordered / Boost.Concurrent headers is
+attributed to the respective Boost authors in the upstream headers.
+The expected-lite header is copyright (c) 2016-2025 Martin Moene.
+
+See the license inventory in the release repository for the exact sources.

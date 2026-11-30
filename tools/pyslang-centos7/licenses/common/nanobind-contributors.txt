@@ -1,0 +1,8 @@
+Additional notices from the pinned nanobind source (v3.0.1):
+Copyright (c) 2023 Hudson River Trading LLC <opensource@hudson-trading.com>
+Copyright (c) 2023 Degottex Gilles and Wenzel Jakob
+Copyright (c) 2025 High Performance Kernels LLC
+Copyright (c) 2026 Wenzel Jakob
+
+Some nanobind headers are adapted from pybind11, whose BSD license is
+reproduced in pybind11.txt. The nanobind BSD license is in nanobind.txt.
