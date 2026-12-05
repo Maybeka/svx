@@ -14,7 +14,6 @@ rules are defined in [shared setup](../examples/RUNNING_EXAMPLES.md) and
 | tests | Python/native/HDL regression sources |
 | docs | Current guides, contracts, reference material and editable diagrams |
 | docs/site | Static website renderer and visual presentation, built from the current documents |
-| incubator/uvmx | Temporary source-only UVM adapter, excluded from SVX distributions |
 | CMakeLists.txt | Native runtime build and support-file installation |
 | pyproject.toml / MANIFEST.in | Python dependencies and package contents |
 

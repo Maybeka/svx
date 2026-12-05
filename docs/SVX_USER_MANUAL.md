@@ -54,7 +54,8 @@ Use independent observations rather than copying driver responses. [Continue](..
 
 ## 13. Existing UVM Environment Pattern
 
-The temporary UVMX adapter registers Python tests before ordinary UVM run_test. [Continue](UVMX_GETTING_STARTED.md).
+UVMX is maintained separately. Its integration uses the public
+[Callback Integration Generator](SVX_API_REFERENCE.md#callback-integration-generator).
 
 ## 14. Object Lifecycle Rules
 

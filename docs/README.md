@@ -10,7 +10,6 @@
 | Install a release | [Release installation](RELEASE.md#installation-model) |
 | Migrate an existing environment | [OpenTitan UART](../examples/opentitan_uart/README.md) |
 | Try a smaller complete project | [Register Lab](../examples/register_lab/README.md) |
-| Add Python UVM tests | [UVMX preparation](UVMX_GETTING_STARTED.md) / [中文](UVMX_GETTING_STARTED.zh-CN.md) |
 | Find a focused example | [Examples index](../examples/README.md) |
 | Read diagrams | [Chinese architecture reading guide](SVX_SVTYPES_CORE_CONCEPTS.zh-CN.md) |
 
@@ -30,7 +29,6 @@ and expected results, not general API rules.
 | Inheritance, construction, dispatch and field residency | [Cross-Language Lineage](CROSS_LANGUAGE_INHERITANCE_LINEAGE.md) |
 | External class handles and restricted virtual interfaces | [Handle Adapters](CROSS_LANGUAGE_HANDLE_ADAPTERS.md) |
 | Installation, compatibility and release qualification | [Release Contract](RELEASE.md) |
-| UVMX preparation and first test | [Getting Started](UVMX_GETTING_STARTED.md) / [中文](UVMX_GETTING_STARTED.zh-CN.md) |
 | Current source locations | [Project Layout](SVX_PROJECT_LAYOUT.md) |
 
 [User Manual](SVX_USER_MANUAL.md) retains its familiar section links as a reading

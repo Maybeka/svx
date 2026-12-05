@@ -18,4 +18,3 @@ prune examples/sv_scoped/generated-values
 recursive-include tests *.py *.sv *.svh *.json *.cpp *.c *.f
 prune .local-sim
 prune .tmp
-prune incubator

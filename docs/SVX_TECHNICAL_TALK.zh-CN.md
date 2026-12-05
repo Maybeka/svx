@@ -406,15 +406,12 @@ Python phase，并衔接 objection；不是每增加一个 Python 用例就生�
 里新增并导入另一个已声明用例，用新的 `+UVM_TESTNAME` 再启动；最后运行原 SV
 用例。编译器一次也不再启动。这不是运行中热加载，而是同一个程序的多次启动。
 
-这项体验成立的前提，是复用已编译的基类和数据契约。UVMX 当前仍在
-`incubator/uvmx`，未作为完整 UVM API 映射或 SVX 安装包的一部分发布。默认
+这项体验成立的前提，是复用已编译的基类和数据契约。UVMX 独立维护，不是完整的 UVM API 映射，也不随 SVX 安装。默认
 `uvm_test` 路径不需要基类生成器；自定义基类和新接口仍有各自的构建要求。
 
 **这一页的结论**：Python 用例不应该成为原验证流程的“另一种启动模式”。
 
-来源：[最小用例](../incubator/uvmx/examples/minimal_test/my_tests.py)、
-[对等启动与新增用例演示](../incubator/uvmx/examples/peer_test_selection/README.zh-CN.md)、
-[当前支持范围](UVMX_GETTING_STARTED.zh-CN.md)。
+示例和当前支持范围以独立 UVMX 项目的说明为准。
 
 ---
 
@@ -519,7 +516,7 @@ monitor 和仿真器时序，在它们之上，把测试想法更直接地表达
 | 04：SV 调用 Python override | 已生成并编译的[跨语言继承示例](../examples/cross_language_inheritance/README.zh-CN.md) | 从 Python 创建并发布对象，SV 取回后调用 `drive()` | Python 日志、SV 时间差 2ns、`CROSS_LANGUAGE_INHERITANCE_PASS` |
 | 07：验证检查器 | 已有[Register Lab](../examples/register_lab/README.zh-CN.md)正常用例通过 | 选择 `corrupt_read` 负向用例 | 指定 mismatch 被检出；任意异常、超时都不算成功 |
 | 08：逐步迁移 | 按[UART 教程](../examples/opentitan_uart/README.zh-CN.md)准备的固定上游版本与接入构建 | 分别运行原 SV、混合、Python 主导模式 | 对应模式的事务数、独立观察与读回；范围见[验收记录](../examples/opentitan_uart/RESULTS.zh-CN.md) |
-| 09：不重编译新增用例 | 固定的[UVMX 对等启动示例](../incubator/uvmx/examples/peer_test_selection/README.zh-CN.md)二进制与 native 库 | 仅新增并导入 Python 用例，再启动原程序；随后启动原 SV 用例 | 用例注册名确实生效，原 SV 用例仍正常；构建产物未改变 |
+| 09：不重编译新增用例 | 固定的UVMX 对等启动示例二进制与 native 库 | 仅新增并导入 Python 用例，再启动原程序；随后启动原 SV 用例 | 用例注册名确实生效，原 SV 用例仍正常；构建产物未改变 |
 
 现场建议只展开 04 和 09，两者直接对应“原调用点不变”和“原启动流程不变”；
 07 可以做一分钟负向控制，08 用已保存的项目验收结果解释工程规模与迁移边界。

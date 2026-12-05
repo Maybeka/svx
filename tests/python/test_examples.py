@@ -196,6 +196,10 @@ def test_public_document_relative_links_resolve_to_publishable_sources():
         if not name.endswith(".md"):
             continue
         document = Path(name)
+        if not document.is_file():
+            # The index can still name a document moved out of the worktree.
+            # A link from any live document to it still fails below.
+            continue
         # Inline local links in the published guides use whitespace-free targets.
         for target in re.findall(r"\[[^\]]*\]\(([^\s)]+)\)", document.read_text()):
             parsed = urlsplit(target)
@@ -336,11 +340,7 @@ def test_register_lab_guides_match_sources_and_fault_cases():
     sources = "\n".join(path.read_text() for path in project.glob("*.py"))
     sources += (project / "tb.sv").read_text()
     cookbook = Path("docs/SVX_COOKBOOK.zh-CN.md").read_text()
-    # The optional UVMX source is intentionally absent from installed SVX.
-    before_uvmx, separator, uvmx_and_after = cookbook.partition("### 7.1 ")
-    _, end_separator, after_uvmx = uvmx_and_after.partition("### 7.2 ")
-    assert separator and end_separator
-    markers = set(re.findall(r"REGISTER_LAB_[A-Z_]+", before_uvmx + after_uvmx))
+    markers = set(re.findall(r"REGISTER_LAB_[A-Z_]+", cookbook))
     assert len(markers) >= 14
     assert all(marker in sources for marker in markers)
     for name in ("README.md", "README.zh-CN.md"):
@@ -349,7 +349,7 @@ def test_register_lab_guides_match_sources_and_fault_cases():
         assert "SVX_ARTIFACT_MANIFEST" in guide
         assert "corrupt_read" in guide and "function_wait" in guide
         assert "REGISTER_LAB_MISMATCH" in guide and "Checker#compare" in guide
-        assert "incubator/uvmx/examples/register_lab" in guide
+        assert "REGISTER_LAB_SCENARIO" in guide
 
 
 def test_operational_docs_do_not_require_duplicating_observed_discovery_sources():

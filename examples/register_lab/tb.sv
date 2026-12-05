@@ -1,5 +1,7 @@
-`include "svtypes_pkg.sv"
-`include "sv/svx_pkg.sv"
+`ifndef REGISTER_LAB_SDK_PRECOMPILED
+  `include "svtypes_pkg.sv"
+  `include "sv/svx_pkg.sv"
+`endif
 `include "examples/register_lab/generated/models.sv"
 `include "examples/register_lab/register_if.sv"
 `include "examples/register_lab/dut.sv"
@@ -7,11 +9,6 @@
 `include "examples/register_lab/generated/inheritance.sv"
 `include "examples/register_lab/checker.sv"
 `include "examples/register_lab/generated/report.sv"
-`ifdef REGISTER_LAB_UVMX
-  `include "incubator/uvmx/sv/uvmx_pkg.sv"
-  `include "incubator/uvmx/examples/register_lab/legacy_test.sv"
-  `include "incubator/uvmx/examples/register_lab/generated/tests.sv"
-`endif
 
 module tb;
   timeunit 1ns;
@@ -114,11 +111,8 @@ module tb;
       $fatal(2, "REGISTER_LAB_DIRECTION_COPYOUT_FAILED");
     $display("REGISTER_LAB_SV_CALLBACK_PASS");
     fork
-`ifdef REGISTER_LAB_UVMX
-      begin
-        uvmx_pkg::uvmx_init("incubator.uvmx.examples.register_lab.python_test");
-        uvm_pkg::run_test();
-      end
+`ifdef REGISTER_LAB_SCENARIO
+      `REGISTER_LAB_SCENARIO
 `else
       svx_run_test("examples.register_lab.scenarios", selected);
 `endif

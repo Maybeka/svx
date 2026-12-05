@@ -1073,57 +1073,6 @@
             8
           ]
         ]
-      },
-      {
-        "id": "services-uvmx",
-        "optional": "uvmx",
-        "title": "可选 UVMX：先注册 Python 测试，再交给原有 run_test",
-        "entry": "uvmx_init(python_module) → uvm_pkg::run_test()",
-        "steps": [
-          [
-            "Python",
-            "@uvm_test 登记 canonical_id、factory_name 和已编译的 SV 基类"
-          ],
-          [
-            "SystemVerilog",
-            "uvmx_init 并行发布与消费 typed registration，读到 finished 为止"
-          ],
-          [
-            "UVM",
-            "为声明注册基于 BASE 的 factory wrapper，然后按常规规则选择测试"
-          ],
-          [
-            "SVX",
-            "选中 Python 测试时才构造回调对象，按 phase 区分 function 与 task"
-          ]
-        ],
-        "detail": "incubator/uvmx 是建立在 SVX 上的可选包，基本运行时不依赖它。并行生产和消费注册记录可防止测试数量超过通道容量时卡住；uvmx_init 返回前注册已经完成。原 SV test 和 Python test 都由原有 UVM factory 选取；复用已编译的基类不要求每新增一个 Python test 都生成 SV 类。桥先执行基类 phase；四个配置阶段通过 function 回调，run_phase 通过 task 回调，桥在 Python run_phase 周围 raise/drop objection。它没有替代 UVM 的调度或结束策略。",
-        "refs": [
-          [
-            "注册：并行发布并消费声明",
-            "incubator/uvmx/sv/uvmx_bridge.sv",
-            "svx_start(\"uvmx.bootstrap.publish_tests\");",
-            8
-          ],
-          [
-            "记录：写出类型化元数据",
-            "incubator/uvmx/python/uvmx/bootstrap.py",
-            "for declaration in declared_tests():",
-            8
-          ],
-          [
-            "阶段：run_phase 的 objection 边界",
-            "incubator/uvmx/sv/uvmx_factory.sv",
-            "virtual task run_phase(uvm_phase phase);",
-            6
-          ],
-          [
-            "用例：注册完成后才进入原有 run_test",
-            "incubator/uvmx/examples/peer_test_selection/tb.sv",
-            "$display(\"UVMX_REGISTRATION_COMPLETE\");",
-            7
-          ]
-        ]
       }
     ]
   }

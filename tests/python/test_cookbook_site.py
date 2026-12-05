@@ -107,9 +107,6 @@ def test_tables_have_static_scroll_containers_without_javascript(built):
     output, _ = built
     count = 0
     for page in output.rglob("*.html"):
-        # The custom UVMX page also contains manually authored, already wrapped tables.
-        if page.name == "uvmx.html":
-            continue
         parser = Tables()
         parser.feed(page.read_text(encoding="utf-8"))
         count += parser.count
@@ -126,19 +123,11 @@ def test_source_paths_wrap_and_code_uses_the_configured_font(built):
     assert "font: inherit" in code
 
 
-def test_highlighting_does_not_override_code_layout_and_disclosures_are_styled(built):
+def test_highlighting_does_not_override_code_layout(built):
     output, _ = built
     syntax = (output / "assets/syntax.css").read_text(encoding="utf-8")
     assert ".highlight .k" in syntax
     assert not re.search(r"(?m)^pre\s*\{", syntax)
-    css = (output / "assets/uvmx.css").read_text(encoding="utf-8")
-    assert ".prep-guide-step>summary::-webkit-details-marker{display:none}" in css
-    assert ".prep-guide-step[open]>summary::after" in css
-    assert ".prep-guide-step>summary:focus-visible" in css
-    pre = re.search(r"\.prep-guide-body pre\s*\{([^}]+)\}", css).group(1)
-    assert "line-height:1.8" in pre
-    assert "overflow-x:auto" in pre
-    assert "white-space:pre" in pre
 
 
 def test_search_is_local_and_includes_chapters_sources_and_examples(built):
@@ -175,111 +164,9 @@ def test_relative_links_support_subdirectory_hosting(built):
     assert site.relative("assets/style.css", "learn/03.html") == "../assets/style.css"
 
 
-def test_uvmx_explainer_includes_real_sources_and_explicit_scope(built):
-    output, _ = built
-    content = (output / "uvmx.html").read_text(encoding="utf-8")
-    for term in ["+UVM_TESTNAME", "CallbackAdapter", "finish_on_completion",
-                 "不是完整", "不包含在 SVX 发布包", "没有独立的 Python 时序循环",
-                 "既有集成验证记录", "只接收 self"]:
-        assert term in content
-    for source in site.UVMX_SOURCES:
-        assert (output / site.destination(source)).is_file()
-    assert 'href="uvmx.html"' in (output / "index.html").read_text(encoding="utf-8")
-    entries = json.loads((output / "search.json").read_text(encoding="utf-8"))
-    assert any(entry["url"] == "uvmx.html" for entry in entries)
 
-
-def test_uvmx_controls_match_supported_phases_and_code(built):
-    output, _ = built
-    content = (output / "uvmx.html").read_text(encoding="utf-8")
-    phases = ["build_phase", "connect_phase", "end_of_elaboration_phase",
-              "start_of_simulation_phase", "run_phase"]
-    declarations = (ROOT / "incubator/uvmx/python/uvmx/declarations.py").read_text(encoding="utf-8")
-    for phase in phases:
-        assert f'data-phase="{phase}"' in content
-        assert f'"{phase}"' in declarations
-    for index in range(5):
-        assert f'data-step="{index}"' in content
-    assert 'data-origin="python"' in content
-    assert 'data-origin="sv"' in content
-    script = (output / "assets/uvmx.js").read_text(encoding="utf-8")
-    assert "fetch(" not in script
-    assert "innerHTML" not in script
-    assert "renderPhase" in script
-
-
-def test_uvmx_uses_relative_assets_and_navigation(built):
-    output, _ = built
-    page = Page((output / "uvmx.html").read_text(encoding="utf-8"))
-    assert all(not url.startswith(("/", "http")) for url in page.links)
-    for anchor in ["overview", "preparation", "architecture", "startup", "phases", "iteration", "evidence", "sources"]:
-        assert anchor in page.ids
-
-
-def test_uvmx_preparation_separates_default_and_optional_generation(built):
-    output, _ = built
-    content = (output / 'uvmx.html').read_text(encoding="utf-8")
-    preparation = content.split('<section id="preparation">', 1)[1].split('<section id="architecture">', 1)[0]
-    class Text(HTMLParser):
-        def __init__(self, html):
-            super().__init__()
-            self.parts = []
-            self.feed(html)
-
-        def handle_data(self, data):
-            self.parts.append(data)
-
-    plain = ''.join(Text(preparation).parts)
-    for term in ('UVMX_ROOT', 'PYTHONPATH', 'uvmx_pkg.sv', 'uvmx_pkg::uvmx_init("my_tests")',
-                 'uvm_pkg::run_test()', '+UVM_TESTNAME=python_smoke',
-                 '不运行基类注册生成器', 'UVMX_MINIMAL_PASS', '复用原工程的 UVM 配置'):
-        assert term in plain
-    assert preparation.count('class="prep-guide-step"') == 6
-    optional = plain.split('6.', 1)[1]
-    assert '--sv-base-source' in optional
-    assert 'uvmx_generated_pkg' in optional
-    assert (output / 'docs/UVMX_GETTING_STARTED.zh-CN.html').is_file()
-    assert (output / 'docs/UVMX_GETTING_STARTED.html').is_file()
-
-
-def test_uvmx_preparation_is_generated_from_the_authoritative_guide(built, tmp_path, monkeypatch):
-    output, _ = built
-    template = (site.HERE / 'uvmx.html').read_text(encoding="utf-8")
-    assert '<!-- UVMX_PREPARATION -->' in template
-    assert 'class SmokeTest' not in template
-    assert '<!-- UVMX_PREPARATION -->' not in (output / 'uvmx.html').read_text(encoding="utf-8")
-    assert 'docs/README.html' in (output / 'index.html').read_text(encoding="utf-8")
-    assert 'SVX_GENERATION_WORKFLOW.html' in (output / 'index.html').read_text(encoding="utf-8")
-    guide = Path('docs/UVMX_GETTING_STARTED.zh-CN.md')
-    original = Path.read_text
-
-    def updated(path, *args, **kwargs):
-        text = original(path, *args, **kwargs)
-        if path == site.ROOT / guide:
-            return text.replace('## 2.', 'PREPARATION_SINGLE_SOURCE_SENTINEL\n\n## 2.', 1)
-        return text
-
-    monkeypatch.setattr(Path, 'read_text', updated)
-    site.build(tmp_path)
-    assert 'PREPARATION_SINGLE_SOURCE_SENTINEL' in (tmp_path / 'uvmx.html').read_text(encoding="utf-8")
-
-
-def test_uvmx_bilingual_guide_snippets_match_runnable_minimal_example():
-    expected = {
-        'python': (ROOT / 'incubator/uvmx/examples/minimal_test/my_tests.py').read_text(encoding="utf-8").strip(),
-        'systemverilog': (ROOT / 'incubator/uvmx/examples/minimal_test/tb.sv').read_text(encoding="utf-8").strip(),
-    }
-    for name in ('UVMX_GETTING_STARTED.md', 'UVMX_GETTING_STARTED.zh-CN.md'):
-        tokens = site.md.parse((ROOT / 'docs' / name).read_text(encoding="utf-8"))
-        for language, source in expected.items():
-            first = next(token.content.strip() for token in tokens
-                         if token.type == 'fence' and token.info == language)
-            assert first == source, (name, language)
-    assert 'sv_base=' not in expected['python']
-
-
-def test_site_without_incubator_omits_uvmx_page(tmp_path, monkeypatch):
-    monkeypatch.setattr(site, "UVMX_SOURCES", [Path("incubator/uvmx/not-installed.py")])
+def test_site_is_independent_of_uvmx(tmp_path):
+    (tmp_path / "uvmx.html").touch()
     site.build(tmp_path)
     assert not (tmp_path / "uvmx.html").exists()
     assert 'href="uvmx.html"' not in (tmp_path / "index.html").read_text(encoding="utf-8")

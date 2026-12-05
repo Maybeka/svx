@@ -22,19 +22,6 @@ ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 COOKBOOK = Path("docs/SVX_COOKBOOK.zh-CN.md")
 IMPLEMENTATION_PAGE = "implementation.html"
-UVMX_SOURCES = [
-    Path("docs/UVMX_GETTING_STARTED.zh-CN.md"),
-    Path("incubator/uvmx/examples/minimal_test/my_tests.py"),
-    Path("incubator/uvmx/examples/minimal_test/tb.sv"),
-    Path("incubator/uvmx/python/uvmx/declarations.py"),
-    Path("incubator/uvmx/python/uvmx/bootstrap.py"),
-    Path("incubator/uvmx/sv/uvmx_bridge.sv"),
-    Path("incubator/uvmx/sv/uvmx_factory.sv"),
-    Path("incubator/uvmx/tools/uvmx_gen.py"),
-    Path("incubator/uvmx/examples/peer_test_selection/README.zh-CN.md"),
-    Path("incubator/uvmx/examples/register_lab/README.zh-CN.md"),
-    Path("incubator/uvmx/tests/integration/README.md"),
-]
 GROUPS = [
     ("开始使用", [(2, "设计原则"), (3, "环境与运行库"), (4, "第一个 Python 入口")]),
     ("建立事务闭环", [(5, "同步调度与进程"), (6, "SvTypes 数据契约"),
@@ -56,7 +43,7 @@ def permitted(path: Path) -> bool:
             and path.name != "AGENTS.md"
             and not path.name.startswith(("review_", "SVX_MILESTONE"))
             and (not path.parts or path.parts[0] in
-                 {"docs", "examples", "python", "sv", "svx_runtime", "incubator", "tests"}
+                 {"docs", "examples", "python", "sv", "svx_runtime", "tests"}
                  or (path.parts[:2] == ("tools", "pyslang-centos7")
                      and path.suffix in {".md", ".txt", ".json", ".sha256"})
                  or len(path.parts) == 1))
@@ -92,7 +79,7 @@ def chapters():
     return [(part.splitlines()[0], "## " + part) for part in sections]
 
 
-def implementation_guide(has_uvmx, source_link):
+def implementation_guide(source_link):
     topics = json.loads((HERE / "implementation.json").read_text(encoding="utf-8"))
     headings = [(2, topic["title"], topic["id"]) for topic in topics]
     body = ["""<div class="implementation-guide">
@@ -115,8 +102,6 @@ def implementation_guide(has_uvmx, source_link):
                     f'{escape(topic["stage"])}</div><h2>{escape(topic["title"])}</h2>'
                     f'<p>{escape(topic["question"])}</p>')
         for case in topic["cases"]:
-            if case.get("optional") == "uvmx" and not has_uvmx:
-                continue
             case_id = escape(case["id"])
             body.append(f'<article class="impl-case" id="{case_id}"><h3><a href="#{case_id}">'
                         f'{escape(case["title"])}</a></h3>'
@@ -168,12 +153,10 @@ def build(output: Path) -> dict:
     (output / "assets" / "syntax.css").write_text(
         '\n'.join(HtmlFormatter(style="friendly").get_token_style_defs(".highlight")),
         encoding="utf-8")
-    has_uvmx = all((ROOT / path).is_file() for path in UVMX_SOURCES)
     queue = deque([COOKBOOK, Path("docs/README.md"), Path("docs/SVX_GENERATION_WORKFLOW.md"),
                    Path("docs/SVX_API_REFERENCE.md"),
                    Path("examples/opentitan_uart/README.zh-CN.md"),
-                   Path("examples/register_lab/README.zh-CN.md"),
-                   *(UVMX_SOURCES if has_uvmx else [])])
+                   Path("examples/register_lab/README.zh-CN.md")])
     seen = set()
     records = []
     chapter_list = chapters()
@@ -263,8 +246,6 @@ def build(output: Path) -> dict:
         nav += '<a href="' + relative('docs/SVX_GENERATION_WORKFLOW.html', current) + '">生成与增量构建 <span>↗</span></a>'
         implementation_active = ' aria-current="page"' if current == IMPLEMENTATION_PAGE else ""
         nav += f'<a href="{relative(IMPLEMENTATION_PAGE, current)}"{implementation_active}>SVX 实现图解</a>'
-        if has_uvmx:
-            nav += '<a href="' + relative('uvmx.html', current) + '">UVMX 实现图解 <span>↗</span></a>'
         nav += '<a href="' + relative(destination(Path("docs/SVX_API_REFERENCE.md")), current) + '">API Reference <span>↗</span></a></div>'
         toc = ''.join(f'<a class="depth-{level}" href="#{escape(anchor)}">{escape(text)}</a>'
                       for level, text, anchor in headings if level in {2, 3})
@@ -309,24 +290,8 @@ def build(output: Path) -> dict:
         rendered = re.sub(r'<h2([^>]*)>', r'<h1\1>', rendered, count=1)
         rendered = rendered.replace('</h2>', '</h1>', 1)
         shell(title, rendered, current, headings, index, source=COOKBOOK)
-    preparation = ""
-    if has_uvmx:
-        guide = Path("docs/UVMX_GETTING_STARTED.zh-CN.md")
-        lines = (ROOT / guide).read_text(encoding="utf-8").splitlines(keepends=True)
-        tokens = md.parse(''.join(lines))
-        sections = [(token.map, tokens[i + 1].content)
-                    for i, token in enumerate(tokens)
-                    if token.type == "heading_open" and token.tag == "h2"]
-        for index, (location, title) in enumerate(sections):
-            end = sections[index + 1][0][0] if index + 1 < len(sections) else len(lines)
-            content, _ = render(''.join(lines[location[1]:end]), guide, "uvmx.html")
-            opened = " open" if index == 0 else ""
-            preparation += (f'<details class="prep-guide-step" id="prep-{index + 1}"{opened}>'
-                            f'<summary><span class="prep-step-title">{escape(title)}</span></summary>'
-                            '<div class="prep-guide-body">'
-                            + content + '</div></details>')
     guide_body, guide_headings, source_anchors = implementation_guide(
-        has_uvmx, lambda path: link(path.as_posix(), Path("README.md"), IMPLEMENTATION_PAGE)
+        lambda path: link(path.as_posix(), Path("README.md"), IMPLEMENTATION_PAGE)
     )
     shell("SVX 实现图解", guide_body, IMPLEMENTATION_PAGE, guide_headings,
           source=Path("docs/site/implementation.json"))
@@ -351,14 +316,8 @@ def build(output: Path) -> dict:
     home = (HERE / "home.html").read_text(encoding="utf-8")
     shell("学习总览", home, "index.html", [(2, "选择你的起点", "start"), (2, "理解职责边界", "boundaries"),
           (2, "沿着能力依赖前进", "route"), (2, "进入真实项目", "project")], home=True)
-    if has_uvmx:
-        uvmx = (HERE / "uvmx.html").read_text(encoding="utf-8")
-        uvmx = uvmx.replace("<!-- UVMX_PREPARATION -->", preparation)
-        (output / "uvmx.html").write_text(uvmx, encoding="utf-8")
-        records.append({"title": "UVMX 实现图解", "url": "uvmx.html",
-                        "text": re.sub('<[^>]+>', ' ', uvmx), "source": "incubator/uvmx"})
-    else:
-        (output / "uvmx.html").unlink(missing_ok=True)
+    # Remove a page managed by the former combined builder from reused output.
+    (output / "uvmx.html").unlink(missing_ok=True)
     (output / "search.json").write_text(
         json.dumps(records, ensure_ascii=False), encoding="utf-8")
     (output / "build-info.json").write_text(

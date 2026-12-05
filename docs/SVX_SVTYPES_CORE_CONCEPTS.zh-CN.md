@@ -44,7 +44,6 @@ SV 拥有时序与硬件耦合行为；Python 拥有场景和检查；SVX 提供
 |---|---|
 | 运行第一个 Python 场景 | [基础启动](../examples/milestone_1_basic/README.zh-CN.md) |
 | 逐步迁移现有验证环境 | [UART 教程](../examples/opentitan_uart/README.zh-CN.md) |
-| UVM factory 对等启动 Python/SV 用例 | [UVMX 准备指南](UVMX_GETTING_STARTED.zh-CN.md) |
 | 声明源码变化后如何生成、检查和重编译 | [生成工作流](SVX_GENERATION_WORKFLOW.md) |
 | 偶发的层次信号读写与 force/release | [信号示例](../examples/hierarchical_signal_access/README.zh-CN.md) |
 

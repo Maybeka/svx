@@ -143,12 +143,9 @@ PacketTag 不在生成列表中，Python 只取得不透明 `RemoteRef`，可保
 - `tests/python/test_register_lab_generation.py` 在隔离输出中验证删除生成文件后
   `--check` 失败且不修复，重新生成可恢复；它也确保 PacketTag 不会被额外生成成镜像。
 
-## 可选 UVM 启动
+## 替换场景启动入口
 
-源码中的 `incubator/uvmx/examples/register_lab` 复用本项目，用同一 UVM factory 的
-`+UVM_TESTNAME` 分别启动 Python 定义和 SV 定义的 Test；操作及预期结果见该目录的
-中英文 README。该临时适配不随 SVX 包导出，不是核心项目依赖，也不承诺深层 UVM 映射。
-其中 `register_lab_extended_test` 是新增状态和 build 回调的 Python 派生用例。
-Python 用例在启动时注册，不逐用例生成 SV 类。首次构建后，只要使用已编译的
-SV 基类，新增带标注的 Python 用例即可重启同一仿真程序，以新的 `+UVM_TESTNAME`
-运行，无须重新生成或编译 SV。完整流程见 Cookbook 第 7.1 节。
+外部 SV 测试平台可在包含 `tb.sv` 前将 `REGISTER_LAB_SCENARIO` 定义为一条 SV 语句。
+它只替换场景分支，复位、驱动、监测和 trace 仍由本示例管理。
+不定义时仍走原有 `svx_run_test`。
+若 SvTypes 和 SVX 包已单独编译，定义 `REGISTER_LAB_SDK_PRECOMPILED` 避免重复包含。

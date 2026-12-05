@@ -104,7 +104,7 @@ Run these checks on the exact candidate inputs after preparing the development
 environment:
 
 ```sh
-PYTHONPATH=python:../svtypes/python:incubator/uvmx/python:. python -m pytest --runxfail -q tests incubator/uvmx/tests/python
+PYTHONPATH=python:../svtypes/python:. python -m pytest --runxfail -q tests
 export SVX_SIMULATOR_INCLUDE_DIR=/path/to/simulator/include
 cmake -S . -B .tmp/release-build \
   -DPython3_EXECUTABLE="$(python -c 'import sys; print(sys.executable)')" \
@@ -124,8 +124,6 @@ Both native configurations must require direct VPI; a core-only stub build
 cannot satisfy these release gates. An expected-failure marker is not release
 acceptance. Run the maintained simulator regression, generated examples and the
 supported Ref matrix; run the sanitizer runtime where the toolchain supports it.
-For the UVMX incubator, verify original SV tests and Python tests through ordinary
-`run_test()`, including a Python-only added test with unchanged compiled SV.
 
 Inspect the wheel and source archive, test a clean installation, and check that
 no local build products are packaged. Document validation must include links and

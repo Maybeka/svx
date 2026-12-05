@@ -185,9 +185,7 @@ Python 自行组织场景，共生成 64 个 TX 与 64 个 RX 字节，包括全
 无限长运行的无损日志服务。
 
 两种模式共用一个 SV host，不为每个 Python 场景生成 SV test。本例以既有 SV test
-名承载 Python 算法，不另建 Python UVM factory。运行时注册 Python 用例名的功能
-见 [Cookbook 的 UVMX 章节](../../docs/SVX_COOKBOOK.zh-CN.md)。对应仅源码提供的示例为
-仓库内 `incubator/uvmx/examples/peer_test_selection`，不随核心示例打包。
+名承载 Python 算法，不另建 Python UVM factory。运行时注册 Python 用例名由独立的 UVMX 项目提供。
 
 ## 6. 证明检查器确实能失败
 

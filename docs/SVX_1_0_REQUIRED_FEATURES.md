@@ -28,7 +28,6 @@ UVMX source and its preparation guide do not turn SVX into a Python UVM class li
 | Discovery, stale records and output ownership | [Generation workflow](SVX_GENERATION_WORKFLOW.md) |
 | Existing filelists and compiler arguments | [Build input import](SVX_BUILD_INPUTS.md) |
 | Installation, versions and release validation | [Release contract](RELEASE.md) |
-| UVMX source preparation and native run_test | [UVMX preparation](UVMX_GETTING_STARTED.md) |
 
 Historical stage-by-stage hardening requirements are not current user instructions.
 Use Git history for previous decisions and local planning notes for future work.

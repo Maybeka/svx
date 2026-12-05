@@ -216,10 +216,7 @@ performs final stream comparison; it is not a lossless unbounded streaming logge
 
 The SV adapter is one reusable host for both modes, not one generated SV test per
 Python scenario. This example uses the existing SV test name as its host; it does
-not introduce a second Python UVM factory. Runtime Python test-name registration
-is covered separately by the UVMX chapter in the [Cookbook](../../docs/SVX_COOKBOOK.zh-CN.md).
-Its source-only example is `incubator/uvmx/examples/peer_test_selection` in the
-repository, outside the packaged core examples.
+not introduce a second Python UVM factory. Runtime registration of Python test names is handled separately by UVMX.
 
 ## 6. Prove the Checker Can Fail
 
