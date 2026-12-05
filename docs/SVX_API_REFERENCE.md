@@ -1190,24 +1190,56 @@ implementation exceptions are not suppressed.
 `svx.callbacks.Callback(name, timing)` and
 `svx.callbacks.CallbackAdapter(class_id, callbacks)` are public extension
 interfaces for callback-only integrations with an existing SV framework.
-`timing` is explicitly `"function"` or `"task"`; callbacks are synchronous
-Python instance methods with only `self`, and no transported return value.
-The companion constructor takes no user arguments. Argument/return transport,
-field projection and cross-language inheritance use the inheritance generator
-instead of this narrower interface.
+`timing` is explicitly `"function"` or `"task"`; this form declares a
+synchronous Python instance method with only `self` and no transported result.
+For a typed value callback, use `Callback.from_method(Source.method)` with
+a concrete instance method declared by `@svx.inheritance_method`. It uses the
+same SvTypes argument, result, and copy-out contract as inheritance methods.
+Typed callback adapters do not support Ref parameters or handle transport.
+The companion constructor takes no user arguments; field projection and
+cross-language inheritance remain separate from this interface.
+
+An adapter can also declare `services=("name", ...)` for nonblocking
+Python-to-SV operations on the same companion. Each service has no user
+arguments or returned value. The renderer emits a service-provider interface
+with an SV function for each name; the provider returns success or an error
+message to the bridge. Pass the provider as the second argument of the
+generated constructor and call `CallbackAdapter.call_service(self, "name")`
+from the bound Python instance. The compiled service shape is checked along
+with the callback shape. Adapters without services keep their original
+constructor and generated contract.
+
+For a native function taking or returning values, supply
+`typed_services=(Callback.from_method(NativeSignatures.method), ...)`.
+These annotated methods declare the interface only; the SV provider implements
+their prototypes. Call `CallbackAdapter.call_service(self, "method", arg=value)`
+with named arguments and consume its return value. Output and Inout use the
+same SvTypes copy-out behavior as other SVX calls. Typed services do not accept
+task, Ref or handle signatures.
 
 Call `adapter.register_type(Source)` while loading the Python module, and
 `adapter.render_sv("SourceCallbacks")` at generation time. The latter emits a
 class inside the consumer's chosen package, which must import `svx_pkg`.
+For typed callbacks, also import `svtypes_pkg`. Render each typed callback
+shape at most once per package; reuse that adapter for matching companions.
 Construct it with `new()` from an SV function, then call its declared methods.
 For runtime-selected implementations, `new(python_class_id)` selects another
-registered adapter with exactly the same ordered callback names and timings.
+registered adapter with exactly the same ordered callbacks, including timings
+and typed signatures.
 An unknown class or incompatible callback contract fails before construction.
 Both forms use the same SVX object factory, binding and callback dispatch;
 the runtime selector does not introduce a second instance lifecycle.
-The emitted code alone owns object registration, empty call framing, DPI calls
+The emitted code alone owns object registration, call framing, DPI calls
 and construction rollback; consumers must not copy or edit that private glue.
 Generation is deterministic for the same adapter declaration and class name.
+For a reusable framework bridge, `adapter.profile_id` identifies its ordered
+callback and service shape independently of companion class IDs.
+`adapter.render_sv(..., service_interface="ExistingInterface")` reuses an SV
+service provider interface with matching methods.
+`callback.render_sv_override("endpoint")` emits a typed SV virtual override:
+it uses the original superclass implementation until its adapter member is
+bound, then forwards calls through that member. The native compiler checks
+the override against the superclass prototype.
 
 The original Python class is not modified or replaced. Its instance is bound
 before `__init__` runs and is retained until SVX shutdown. Construction and

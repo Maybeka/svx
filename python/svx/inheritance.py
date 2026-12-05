@@ -4544,7 +4544,9 @@ def _emit_sv_ref_task_pump(method: Method, borrow_handlers=None, *, root_call=Fa
 
 
 def _emit_sv_outbound_method(method: Method, *, python_base: bool = False, python_static: bool = False,
-                             callback_boundary: str | None = None, reserve_receiver: bool = False) -> list[str]:
+                             callback_boundary: str | None = None, reserve_receiver: bool = False,
+                             receiver_expression: str | None = None,
+                             callback_expression: str | None = None) -> list[str]:
     if python_static and (python_base or not method.is_static):
         raise SVXInheritanceError("Python static callback requires a static method and no instance base route")
     parameters = _sv_parameters(method)
@@ -4580,7 +4582,8 @@ def _emit_sv_outbound_method(method: Method, *, python_base: bool = False, pytho
         if python_base or python_static:
             raise SVXInheritanceError('callback boundary cannot select a static or qualified-base route')
         callback_id = _callback_method_id(callback_boundary, method.canonical_id)
-    receiver_id = "0" if python_static else "this.__svx_remote_object_id"
+    receiver_id = receiver_expression or ("0" if python_static else "this.__svx_remote_object_id")
+    dispatch_id = callback_expression or json.dumps(callback_id)
     qualifier = "static " if python_static else "" if python_base and not method.virtual else "virtual "
     header = (f"    {qualifier}task {method.name}({parameters});" if method.timing == "task"
               else f"    {qualifier}function {_sv_return_type(method)} {method.name}({parameters});")
@@ -4621,7 +4624,7 @@ def _emit_sv_outbound_method(method: Method, *, python_base: bool = False, pytho
         if state_type == '_svx__ref_task_state':
             lines.append(f'      {state} = new();')
         lines.extend([
-            f'      {session}::begin_call({state}, {receiver_id}, {json.dumps(callback_id)}, {json.dumps(method.canonical_id)}, {request}, {int(method.timing == "function")});',
+            f'      {session}::begin_call({state}, {receiver_id}, {dispatch_id}, {callback_expression or json.dumps(method.canonical_id)}, {request}, {int(method.timing == "function")});',
             f'      if ({state}.ok) begin',
         ])
         if method.timing == 'task':
@@ -4647,7 +4650,7 @@ def _emit_sv_outbound_method(method: Method, *, python_base: bool = False, pytho
         lines.extend(['      end', f'      {session}::finish_call({state}, {int(method.timing == "function")});',
                       f'      {ok} = {state}.ok; {error} = {state}.error; {response} = {state}.response;'])
     else:
-        lines.append(f"      {response} = svx_inheritance_call_python_function({receiver_id}, {json.dumps(callback_id)}, {request}, {ok}, {error});")
+        lines.append(f"      {response} = svx_inheritance_call_python_function({receiver_id}, {dispatch_id}, {request}, {ok}, {error});")
     if not framed:
         lines.append(f"      svx_payload_destroy({request});")
     lines.extend([f"      if (!{ok}) begin",
@@ -8640,6 +8643,7 @@ class _CallContract:
     ref_native_paths: tuple[tuple[str, str, tuple[str, ...]], ...] = ()
     ref_function_borrows: bool = False
     callback_output_defaults: bool = False
+    record_method_id: str | None = None
     callback_schema: Any | None = dataclass_field(default=None, init=False, compare=False, repr=False)
     callback_fields: tuple[tuple[str, dict[str, Any]], ...] = dataclass_field(default=(), init=False, compare=False, repr=False)
     callback_kind: str = dataclass_field(default='request', init=False, compare=False, repr=False)
@@ -9059,7 +9063,10 @@ def register_contract(contract: dict[str, dict[str, Any]]) -> None:
         output_defaults = signature.get('callback_output_defaults', False)
         if type(output_defaults) is not bool:
             raise SVXInheritanceError(f'generated call contract {method_id} callback_output_defaults must be a boolean')
-        signature_keys = set(signature) - {"timing", "callback_output_defaults", "ref_task_borrows", "ref_function_borrows", "ref_root_calls", "ref_receiver_calls", "ref_lease_calls", "ref_root_self", "ref_native_fields", "ref_native_methods", "ref_native_paths"}
+        record_method_id = signature.get("record_method_id")
+        if record_method_id is not None and (not isinstance(record_method_id, str) or not record_method_id):
+            raise SVXInheritanceError(f"generated call contract {method_id} has an invalid record method ID")
+        signature_keys = set(signature) - {"timing", "callback_output_defaults", "record_method_id", "ref_task_borrows", "ref_function_borrows", "ref_root_calls", "ref_receiver_calls", "ref_lease_calls", "ref_root_self", "ref_native_fields", "ref_native_methods", "ref_native_paths"}
         if signature_keys not in (
             {"parameters", "request", "response"},
             {"parameters", "request", "response", "external_targets"},
@@ -9081,6 +9088,7 @@ def register_contract(contract: dict[str, dict[str, Any]]) -> None:
             _normalize_call_fields(method_id, "response", signature["response"]),
             timing=timing,
             callback_output_defaults=output_defaults,
+            record_method_id=record_method_id,
             ref_task_borrows=ref_task_borrows,
             ref_function_borrows=ref_function_borrows,
             ref_root_calls=ref_root_calls,
@@ -9240,7 +9248,7 @@ def _contract_schema(contract: _CallContract, method_id: str, kind: str):
     schema = getattr(contract, attribute)
     if schema is None:
         fields = getattr(contract, f"{kind}_fields")
-        schema = _call_record_schema(method_id, kind, fields)
+        schema = _call_record_schema(contract.record_method_id or method_id, kind, fields)
         setattr(contract, attribute, schema)
     return schema
 

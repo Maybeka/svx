@@ -37,6 +37,54 @@ def test_render_is_deterministic_and_owns_private_plumbing():
         adapter.render_sv("bad;code")
 
 
+def test_companion_services_use_the_bound_id_and_validate_the_compiled_shape(monkeypatch):
+    bound = {}
+    calls = []
+    monkeypatch.setattr(inheritance, "bind_instance", bound.__setitem__)
+    monkeypatch.setattr(inheritance, "invoke_sv", lambda *args: calls.append(args))
+
+    class Source:
+        pass
+
+    adapter = CallbackAdapter("py://callback/Services", (), ("mark",))
+    adapter.register_type(Source)
+    shape = {"class_id": adapter.class_id, "callbacks": []}
+    with pytest.raises(inheritance.SVXInheritanceError, match="does not match"):
+        inheritance.create_python_instance("svx-callback-create:" + json.dumps(shape), 96, b"")
+    shape["services"] = ["mark"]
+    inheritance.create_python_instance("svx-callback-create:" + json.dumps(shape), 96, b"")
+    with pytest.raises(inheritance.SVXInheritanceError, match="undeclared"):
+        adapter.call_service(bound[96], "unknown")
+    with pytest.raises(inheritance.SVXInheritanceError, match="SV-owned"):
+        adapter.call_service(Source(), "mark")
+    adapter.call_service(bound[96], "mark")
+    assert calls == [(96, adapter.class_id + "#@service:mark", {})]
+    assert "if (ok) response = svx_payload_from_byte_queue(empty_bytes" in adapter.render_sv("Listener")
+
+
+def test_typed_callbacks_reuse_inheritance_records_and_dynamic_receiver():
+    from tests.integration.typed_callback_adapter import CALLBACKS, SERVICES, Companion
+
+    adapter = CallbackAdapter("py://callback/Compile", CALLBACKS, typed_services=SERVICES)
+    output = adapter.render_sv("TypedCallbacks")
+    assert "this._svx__object_id" in output
+    assert '{this._svx__class_id, "#calculate"}' in output
+    assert '{this._svx__class_id, "#tick"}' in output
+    assert "copied = " in output and "total = " in output
+    assert "virtual task tick" in output
+    assert len(CALLBACKS[1].shape()[2]) == 64
+    assert "pure virtual function int adjust(input int value, output int copied)" in output
+    assert 'this._svx__services.adjust(' in output
+    adapter.register_type(Companion)
+    for name in ("calculate", "tick", "@service:adjust"):
+        compiled_route = f"{adapter.class_id}#{name}"
+        runtime_route = f"py://fixture/Live#{name}"
+        compiled = inheritance._method_contracts[compiled_route]
+        live = inheritance._method_contracts[runtime_route]
+        assert compiled.record_method_id == live.record_method_id
+        assert compiled.record_method_id not in {compiled_route, runtime_route}
+
+
 def test_companion_binds_before_init_and_dispatches_original_instance(monkeypatch):
     instances = {}
     observed = []
