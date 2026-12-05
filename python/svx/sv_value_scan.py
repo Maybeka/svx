@@ -18,6 +18,22 @@ from .value_exports import parse_constant_exports, parse_value_exports, value_mo
 _value_discovery = ContextVar('svx_value_discovery', default=None)
 
 
+def resolve_interface_value_alias(actual, owner):
+    """Peel forwarding aliases in this interface, keeping the defining typedef."""
+    while (actual.kind.name == 'TypeAlias' and actual.parentScope is not None
+           and actual.parentScope == owner and actual.targetType.type.kind.name == 'TypeAlias'):
+        actual = actual.targetType.type
+    return actual
+
+
+def interface_nominal_type(actual, owner):
+    if actual.canonicalType.kind.name not in {'EnumType', 'PackedStructType', 'UnpackedStructType'}:
+        return None
+    actual = resolve_interface_value_alias(actual, owner)
+    parent = actual.parentScope
+    return actual if parent is not None and parent == owner else None
+
+
 def with_value_discovery(function):
     @wraps(function)
     def wrapped(*args, **kwargs):
@@ -112,9 +128,23 @@ class SourceValues:
             self.generic_value_owners[actual] = self._generic_value_owner(actual)
         return self.generic_value_owners[actual]
 
+    def _is_generic_unit_value(self, actual):
+        if not self._is_generic_value(actual):
+            return False
+        node = actual.syntax
+        while node is not None:
+            if str(node.kind).removeprefix('SyntaxKind.') in {
+                'PackageDeclaration', 'ModuleDeclaration', 'InterfaceDeclaration', 'ProgramDeclaration',
+            }:
+                return False
+            node = node.parent
+        return True
+
     @measured('SV class value registration')
     def register_class_values(self, native, prefix, *, defer=False):
-        """Anchor template-owned values to a concrete, usable package class name."""
+        """Anchor template-owned values to a concrete, usable native class name."""
+        from .sv_scan import _unit_scope
+
         key = (native, prefix)
         if defer and self.modules is not None and not self.modules.annotations:
             if key not in self.class_value_members:
@@ -125,6 +155,10 @@ class SourceValues:
             return
         members = []
         self.class_value_members[key] = members
+        unit = _unit_scope(prefix)
+        scope = None if unit is None else {'kind': 'compilation_unit', 'index': unit[0]}
+        if unit is not None:
+            prefix = '$unit::' + unit[1]
         generic = native.genericClass
         if generic is not None and prefix.rsplit('::', 1)[-1] == generic.name:
             default = native.parentScope.lookupName(generic.name)
@@ -154,11 +188,11 @@ class SourceValues:
                     continue
                 if kind == 'TypeAlias' and member.canonicalType.isClass:
                     continue
-                self.class_value_symbols.setdefault(member, (symbol, None))
+                self.class_value_symbols.setdefault(member, (symbol, scope))
                 if kind == 'TypeAlias':
                     members.append((member, symbol))
                 if kind == 'TypeAlias' and member.canonicalType.lexicalPath == member.lexicalPath:
-                    self.class_value_symbols.setdefault(member.canonicalType, (symbol, None))
+                    self.class_value_symbols.setdefault(member.canonicalType, (symbol, scope))
         collect(native, prefix)
 
     @measured('SV class value publication')
@@ -168,13 +202,17 @@ class SourceValues:
                 and self.modules is not None and not self.modules.annotations):
             return
         self.register_class_values(native, prefix)
+        from .sv_scan import _unit_scope
+
+        unit = _unit_scope(prefix)
+        owner_scope = None if unit is None else {'kind': 'compilation_unit', 'index': unit[0]}
         for member, symbol in self.class_value_members[(native, prefix)]:
-            if symbol in self.declarations:
+            if value_key(symbol, owner_scope) in self.declarations:
                 continue
             origin, scope = self.named_value_origins.get(member.canonicalType) or self.source_symbol(member.canonicalType)
             annotation = self.modules.annotations.get(value_key(origin, scope))
             if annotation is not None:
-                self._add(symbol, annotation)
+                self._add(symbol, annotation, owner_scope)
 
     @contextmanager
     def instance_context(self, scope):
@@ -365,7 +403,7 @@ class SourceValues:
             return [self._constant_value(actual.elementType, item.value, schema['element']) for item in value]
         raise ValueError(f'compile-time values of schema kind {kind!r} are not supported')
 
-    def _add(self, symbol, annotation, scope=None):
+    def _add(self, symbol, annotation, scope=None, *, interface_owner=None):
         codec = svtypes.materialize_type_spec(annotation, location=symbol)
         schema = svtypes.schema_descriptor(codec).to_dict()['schema']
         if schema['kind'] not in {'enum', 'struct'}:
@@ -375,17 +413,63 @@ class SourceValues:
         declaration, = parse_value_exports([{'symbol': symbol,
             'svtypes': svtypes.type_spec_identity(annotation),
             **({'default_class_owners': self._default_owners(symbol)} if self._default_owners(symbol) else {}),
-            'schema': schema, **({'source_scope': scope} if scope is not None else {})}])
+            'schema': schema, **({'source_scope': scope} if scope is not None else {}),
+            **({'interface_owner': interface_owner} if interface_owner else {})}])
         annotation = self.modules.add(declaration,
             annotation=annotation if not self.modules.codegen else None)
         self.declarations[declaration.key] = declaration
         return annotation
 
-    def annotation(self, actual, *, where, public_symbol=None):
+    def interface_annotation(self, actual, owner, path, *, where):
+        containers = []
+        while actual.canonicalType.kind.name in {
+            'FixedSizeUnpackedArrayType', 'DynamicArrayType', 'QueueType', 'AssociativeArrayType',
+        }:
+            array = actual.canonicalType
+            containers.append(array)
+            actual = array.elementType
+        named = interface_nominal_type(actual, owner)
+        if named is None:
+            return None
+        if not named.name or owner.lookupName(named.name) is None:
+            raise SVXInheritanceError(f'{where}: interface-local value requires a named type in the source interface')
+        annotation = self.annotation(named, where=where, interface_path=path)
+        dimensions = []
+        for array in reversed(containers):
+            kind = array.kind.name
+            if kind == 'FixedSizeUnpackedArrayType':
+                dimension = array.range
+                if dimension.left != 0 or dimension.right != dimension.width - 1:
+                    raise SVXInheritanceError(
+                        f'{where}: interface-local unpacked range {dimension} must be zero-based and ascending')
+                annotation = svtypes.Array[annotation, dimension.width]
+                dimensions.append(f'[{dimension.width}]')
+            elif kind == 'DynamicArrayType':
+                annotation = svtypes.DynArray[annotation]
+                dimensions.append('[]')
+            elif kind == 'QueueType':
+                if array.maxBound:
+                    raise SVXInheritanceError(f'{where}: interface-local bounded queue is not supported')
+                annotation = svtypes.Queue[annotation]
+                dimensions.append('[$]')
+            else:
+                index = array.indexType
+                if index is None or index.canonicalType.kind.name != 'StringType':
+                    raise SVXInheritanceError(f'{where}: interface-local associative arrays currently require string keys')
+                annotation = svtypes.AssocArray[svtypes.String, annotation]
+                dimensions.append('[string]')
+        symbol = '::'.join((*path, named.name))
+        return annotation, symbol + (' ' + ''.join(reversed(dimensions)) if dimensions else '')
+
+    def annotation(self, actual, *, where, public_symbol=None, interface_path=()):
         from .declarations import _source_semantic_type_declaration, _validate_source_value_schema
         from .sv_selection import matches_sv_selector
 
-        symbol, scope = self.source_symbol(actual)
+        interface_owner = interface_path[0] if interface_path else None
+        if interface_owner is None:
+            symbol, scope = self.source_symbol(actual)
+        else:
+            symbol, scope = '::'.join((*interface_path, actual.name)), None
         native_symbol = symbol
         symbol = public_symbol or symbol
         if any(matches_sv_selector(value_key(symbol, scope), pattern) for pattern in self.exclude):
@@ -400,10 +484,13 @@ class SourceValues:
                 raise SVXInheritanceError(
                     f'{where}: named value type {symbol} is {visibility.name.lower()}; '
                     'the generated external value bridge requires an accessible public type')
-            if actual.kind.name == 'TypeAlias' and actual.targetType.type.kind.name == 'TypeAlias':
-                return self._add(symbol, self.annotation(actual.targetType.type, where=where), scope)
             known_origin = self.named_value_origins.get(canonical) or self.class_value_symbols.get(canonical)
-            origin = (known_origin[0] if known_origin is not None and known_origin[1] == scope
+            anchored_here = known_origin == (native_symbol, scope)
+            if (interface_owner is None and not anchored_here and actual.kind.name == 'TypeAlias'
+                    and actual.targetType.type.kind.name == 'TypeAlias'):
+                return self._add(symbol, self.annotation(actual.targetType.type, where=where), scope)
+            origin = (native_symbol if interface_owner else
+                      known_origin[0] if known_origin is not None and known_origin[1] == scope
                       else self.source_symbol(canonical)[0] if canonical.name else native_symbol)
             if symbol != origin:
                 annotation = self.modules.annotations.get(value_key(origin, scope))
@@ -434,11 +521,19 @@ class SourceValues:
                     lambda namespace: namespace.update({'__module__': module, '__qualname__': qualname, **members}))
             else:
                 fields = {}
+                owner = actual.parentScope if interface_owner else None
                 for field in canonical:
                     if field.kind.name != 'Field':
                         continue
-                    binding = _source_semantic_type_declaration(field.type,
-                        where=f'{where}.{field.name}', value_annotations=self.value_annotations, value_exports=self)
+                    location = f'{where}.{field.name}'
+                    local = (self.interface_annotation(field.type, owner, interface_path, where=location)
+                             if owner is not None else None)
+                    if local is not None:
+                        fields[field.name] = svtypes.materialize_type_spec(local[0], location=location)
+                        continue
+                    field_type = resolve_interface_value_alias(field.type, owner) if owner is not None else field.type
+                    binding = _source_semantic_type_declaration(field_type,
+                        where=location, value_annotations=self.value_annotations, value_exports=self)
                     annotation = svtypes.type_spec_from_identity(binding['svtypes'], location=where)
                     fields[field.name] = svtypes.materialize_type_spec(annotation, location=where)
                 from .struct_contract import struct_base
@@ -449,7 +544,7 @@ class SourceValues:
             self.named_value_origins.setdefault(canonical, (symbol, scope))
             if scope is None and self._generic_value_owner(canonical):
                 self.class_value_symbols.setdefault(canonical, (symbol, scope))
-            return self._add(symbol, annotation, scope)
+            return self._add(symbol, annotation, scope, interface_owner=interface_owner)
         binding = _source_semantic_type_declaration(actual, where=where,
             value_annotations=self.value_annotations, value_exports=self)
         annotation = svtypes.type_spec_from_identity(binding['svtypes'], location=where)
@@ -589,9 +684,24 @@ class SourceValues:
                         self.unit_symbols[item] = index
                         if item.canonicalType.lexicalPath == item.lexicalPath:
                             self.unit_symbols[item.canonicalType] = index
+                        if item.canonicalType.isClass and item.canonicalType.genericClass is not None:
+                            class_members(item.canonicalType, f'$unit[{index}]::{item.lexicalPath}')
                         if (not item.canonicalType.isClass
                                 and getattr(getattr(item, 'visibility', None), 'name', '') not in {'Local', 'Protected'}):
                             candidates[f'$unit[{index}]::{item.lexicalPath}'] = item
+                            if self._is_generic_unit_value(item.canonicalType) and item.canonicalType.kind.name in {
+                                'EnumType', 'PackedStructType', 'UnpackedStructType',
+                            }:
+                                self.class_value_symbols.setdefault(item.canonicalType, (
+                                    '$unit::' + item.lexicalPath, {'kind': 'compilation_unit', 'index': index}))
+                    elif item.kind.name == 'GenericClassDef':
+                        resolved = scope.lookupName(item.name)
+                        if resolved is not None and getattr(resolved, 'isClass', False):
+                            native = resolved.canonicalType
+                            if not any(member.kind.name == 'TypeParameter' and member.targetType.type.isError
+                                       or member.kind.name == 'Parameter' and not member.isLocalParam and not member.value
+                                       for member in native):
+                                class_members(native, f'$unit[{index}]::{item.lexicalPath}')
                     elif item.kind.name == 'ClassType':
                         unit_types(item)
                     elif item.kind.name == 'Parameter':

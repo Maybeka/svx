@@ -172,8 +172,13 @@ def test_parameterized_unit_named_alias_does_not_invent_package(tmp_path):
     source = tmp_path / 'generic.sv'
     source.write_text('class G#(int W=4);typedef enum bit[W-1:0]{ACTIVE=2} Mode;endclass\n'
                       'typedef G#(8)::Mode Big;', encoding='utf-8')
-    with pytest.raises(SVXInheritanceError, match='specialization-aware ownership'):
-        run(['export', '--audit', '--type', 'Big', '--sv-source', str(source), '--out', str(tmp_path / 'generated')])
+    output = tmp_path / 'generated'
+    run(['export', '--audit', '--type', 'Big', '--sv-source', str(source), '--out', str(output)])
+    data = json.loads((output / 'inheritance.json').read_text(encoding='utf-8'))
+    item, = data['value_types']
+    assert item['symbol'] == '$unit::Big' and item['source_scope'] == {'kind': 'compilation_unit', 'index': 0}
+    assert item['schema']['width'] == 8
+    subprocess_import(output, 'from svx_mirror_unit.unit_0 import Big; assert Big.ACTIVE == 2')
 
 
 @pytest.mark.parametrize('scope', [None, {'kind': 'package', 'index': 0},

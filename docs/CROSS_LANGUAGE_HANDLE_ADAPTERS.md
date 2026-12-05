@@ -251,10 +251,76 @@ runtime VIF value. The same static VIF retains one endpoint specialization when
 passed among different API classes or owners. See the
 [nominal operation fixture](../tests/integration/scoped_nominal_bus_if.sv).
 
-Interface-local nominal types and native class/VIF handle arguments of these
-operations still need additional owner-aware binding and are diagnosed rather
-than silently omitted or encoded as ordinary values. This restriction concerns
-the interface's own operations, not enum fields in its consuming API class.
+VIF functions and tasks can also use scalar class handles whose native type
+is declared in a package. Function results and input, output and inout
+arguments use the same typed RemoteRef adapters as ordinary class methods.
+Passing `None` supplies an SV null handle. A class does not need to be selected
+for export to participate in a signature; its opaque reference can still be
+passed back to the VIF without changing object identity. Modport restrictions
+apply to these functions and tasks just as they do to value-only operations.
+See the [handle operation fixture](../tests/integration/vif_class_handles.sv).
+
+Operation signatures may also carry scalar virtual-interface handles. The
+declared modport determines the dependent Python view, even when the target
+interface is reachable only through another VIF method. Input, output, inout
+and function results preserve the same underlying interface instance, and
+`None` supplies a null VIF. See the
+[nested VIF fixture](../tests/integration/vif_operation_handles.sv).
+Operation signatures may refer back to the same VIF type or form a cycle
+between VIF types. Such references preserve the static views; they do not
+imply or enable recursive cross-language calls.
+
+VIF operations can also carry handle arrays. The examples exercise a dynamic
+array of opaque package class handles, and a fixed array of restricted VIF
+handles returned through an `output` argument. Each element retains its
+identity, null state, and, for a VIF, its declared modport. The original
+operation and array shape must be accepted by the simulator.
+
+With `svx export --integrated`, functions and tasks can also use named enums,
+packed structs, and unpacked structs declared inside an interface. Value-parameter
+specializations get separate value types and codecs, so widths or enum encodings
+can vary with the parameter. For interfaces with type parameters, SVX generates
+a native codec branch for each exported specialization. Only the matching
+specialization elaborates that branch. Its codec uses the original typedefs,
+including packed and unpacked structs with nested nominal fields. Methods can
+mix the specialized value types with ordinary arguments and use supported
+collections and `output` or `inout` arguments. Unexported specializations
+can still be used from SV without elaborating any of these codecs. The
+interface must be in the integrated source copy.
+SVX places the typed call records next to the original typedefs and does not
+create a second SV type. Only the original modport operations are exposed to
+Python. Signals declared with an interface-local enum or a supported struct
+are also supported in this layout, subject to native SV modport legality.
+Read and write access follows the original modport:
+`input` exposes only a read, `output` only a write, and `inout` or `ref`
+exposes both. A `ref` modport variable still uses value reads and writes in
+Python; no variable reference crosses the boundary. All views access the
+original SV signal, without creating a second storage slot.
+Zero-based, ascending fixed-size unpacked arrays of these values can also
+cross the boundary. Method signatures also support dynamic arrays, unbounded
+queues, and string-keyed associative arrays of these values. Returned containers
+and structs are independent snapshots.
+For an example, see the
+[interface-local value fixture](../tests/integration/vif_local_enum.sv) and the
+[type specialization fixture](../tests/integration/vif_local_type_specializations.sv).
+
+VIF operations also support unbounded queues of package class handles and VIF
+handles. A method that uses an interface-local
+typedef can also use package class handles or VIF handles, including the
+array forms described above. Identity and modport restrictions are the same
+as in ordinary handle methods. Source integration supports both independent
+and shared compilation units. Package, compilation-unit and module-owned
+consumers can share one VIF endpoint, including operations that forward a
+scalar VIF codec or a handle collection codec. The generated endpoint passes
+those codecs as type arguments and uses the same registry for each collection
+element and its scalar view. When the codec types form a cycle, SVX places
+concrete adapters after the native interface definitions and binds the
+consumers to those adapters. This supports self-reference and mutual
+VIF references without enabling recursive cross-language calls. See the
+[shared consumer fixture](../tests/integration/vif_local_unit.sv).
+The original interface must be part of the source inputs being copied.
+Unsupported cases are diagnosed rather than silently omitted. These limits concern the
+interface's own operations, not enum or handle fields in its consuming API class.
 See the
 [SV class fixture](../tests/integration/scoped_vif_classes.svh) for the native
 field/constructor/call declarations.
@@ -286,6 +352,16 @@ contracts: a generated VIF member is emitted only when its formal or signal
 type has a concrete supported SvTypes mapping. Unsupported member types fail
 generation with the source member and type in the diagnostic; SVX never
 guesses a wire encoding from SV spelling.
+
+In an integrated source unit with alternating cross-language inheritance,
+package functions and tasks can also exchange scalar VIF handles and their
+supported collections. A collection element and a scalar handle for the same
+native instance and modport have the same identity. This includes interfaces
+with operations that use local typedefs. An alternating class bridge and a
+package callable that use the same static VIF type share one endpoint. Define
+the interface and its handle-type dependencies before the first package whose
+alternating class bridge uses it. See the
+[alternating package fixture](../tests/integration/package_export_alternating.sv).
 
 Parameterized interfaces use this same path. Default, positional and named
 arguments are resolved in the actual interface specialization, including type

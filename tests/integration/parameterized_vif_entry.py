@@ -42,6 +42,9 @@ def run():
     payload = Payload()
     payload.data.value = 0xA5
     structs.write_data(payload)
-    assert structs.read_data().data.value == 0xA5
-    assert structs.echo(payload).data.value == 0xA5
+    readback = structs.read_data()
+    assert readback == {"data": 0xA5}
+    assert structs.echo(payload) == readback
+    readback["data"] = 0
+    assert structs.read_data() == {"data": 0xA5}
     svx.display('PARAMETERIZED_VIF_PYTHON_PASS')

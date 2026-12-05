@@ -984,7 +984,7 @@ def load_sv_declarations(path: Path) -> list[dict[str, Any]]:
     return classes
 
 
-from .sv_value_scan import SourceValues, with_value_discovery
+from .sv_value_scan import SourceValues, resolve_interface_value_alias, with_value_discovery
 from .value_exports import with_value_types
 from .export_diagnostics import with_export_diagnostics, raise_errors, has_errors
 
@@ -1599,7 +1599,7 @@ def _vif_operations(
     target_type_name: str,
     fact: SVVirtualInterfaceFact,
     modport: str | None,
-    *, native_scope=None, type_binding=None,
+    *, native_scope=None, type_binding=None, enrich_vif=None, local_value=None,
 ) -> list[dict[str, Any]]:
     if modport is not None and modport not in fact.modports:
         raise SVXInheritanceError(
@@ -1615,9 +1615,10 @@ def _vif_operations(
             for item in items
         }
     operations: list[dict[str, Any]] = []
-    def member_type(member, *, parameter=None, where):
+    def member_type(member, *, parameter=None, handle_key=None, where):
         if native_scope is None:
-            return _vif_type_declaration(parameter.sv_type if parameter is not None else member.sv_type, where=where)
+            return _vif_type_declaration(
+                parameter.sv_type if parameter is not None else member.sv_type, where=where), {}
         actual = native_scope.lookupName(member.name)
         if actual is None:
             raise SVXInheritanceError(f'{where} was not resolved in the static interface type')
@@ -1627,19 +1628,43 @@ def _vif_operations(
             actual = actual.type if member.kind == 'signal' else actual.returnType
         if actual is None or actual.isError:
             raise SVXInheritanceError(f'{where} has an unresolved type; supply its source dependencies')
-        element = actual.canonicalType
-        while element.isArray:
-            element = element.arrayElementType.canonicalType
-        if element.isClass or element.isVirtualInterface:
+        if local_value is not None:
+            binding = local_value(actual, where=where)
+            if binding is not None:
+                return binding, {}
+        element = actual
+        handle_collection = True
+        while element.canonicalType.isArray:
+            container = element.canonicalType
+            handle_collection &= container.kind.name in {
+                'FixedSizeUnpackedArrayType', 'DynamicArrayType', 'AssociativeArrayType', 'QueueType',
+            }
+            element = container.arrayElementType
+        native_element = element.canonicalType
+        if native_element.isClass or native_element.isVirtualInterface:
+            source_binding = actual.canonicalType if actual.canonicalType.isArray else actual
+            if handle_key is not None and handle_collection and native_element.isVirtualInterface and enrich_vif is not None:
+                from .sv_scan import _source_handle_metadata
+                handle = _source_handle_metadata(native_element, where=where)
+                enrich_vif(handle, native_element)
+                return type_binding(source_binding, where=where), {handle_key: handle}
+            if handle_key is not None and handle_collection and native_element.isClass:
+                from .sv_scan import _source_handle_metadata
+                handle = _source_handle_metadata(element, where=where)
+                # A shared endpoint can directly name package-owned classes,
+                # but must not move a unit- or instance-owned native type.
+                owner, separator, _ = handle['sv_type'].partition('::')
+                if separator and native_scope.compilation.getPackage(owner) is not None:
+                    return type_binding(source_binding, where=where), {handle_key: handle}
             raise SVXInheritanceError(
                 f'{where} requires native handle binding inside a VIF operation; this layout remains unfinished')
         # Keep published builtin identities (width versus singleton dimensions).
         spelling = parameter.sv_type if parameter is not None else member.sv_type
         try:
-            return _vif_type_declaration(spelling, where=where)
+            return _vif_type_declaration(spelling, where=where), {}
         except SVXInheritanceError:
             try:
-                return type_binding(actual, where=where)
+                return type_binding(resolve_interface_value_alias(actual, native_scope), where=where), {}
             except SVXInheritanceError as error:
                 raise SVXInheritanceError(f'{where}: {error}') from error
 
@@ -1649,11 +1674,11 @@ def _vif_operations(
             continue
         if member.kind == "signal":
             assert member.sv_type is not None
-            binding = member_type(
+            binding, _ = member_type(
                 member,
                 where=f"virtual interface {fact.symbol}.{member.name}",
             )
-            if direction in {"input", "inout"}:
+            if direction in {"input", "inout", "ref"}:
                 operations.append(
                     {
                         "operation": "signal_read",
@@ -1667,7 +1692,7 @@ def _vif_operations(
                         },
                     }
                 )
-            if direction in {"output", "inout"}:
+            if direction in {"output", "inout", "ref"}:
                 operations.append(
                     {
                         "operation": "signal_write",
@@ -1694,21 +1719,24 @@ def _vif_operations(
                     f"virtual interface {fact.symbol}.{member.name}.{parameter.name} "
                     f"uses unsupported direction {parameter.direction!r}"
                 )
+            binding, handle = member_type(
+                member, parameter=parameter, handle_key="handle",
+                where=f"virtual interface {fact.symbol}.{member.name}.{parameter.name}",
+            )
             parameters.append(
                 {
                     "name": parameter.name,
-                    "type": member_type(
-                        member, parameter=parameter,
-                        where=f"virtual interface {fact.symbol}.{member.name}.{parameter.name}",
-                    ),
+                    "type": binding,
                     "direction": parameter.direction,
+                    **handle,
                 }
             )
         return_type: Any = "void"
+        return_handle = {}
         if member.kind == "function" and member.sv_type != "void":
             assert member.sv_type is not None
-            return_type = member_type(
-                member,
+            return_type, return_handle = member_type(
+                member, handle_key="return_handle",
                 where=f"virtual interface {fact.symbol}.{member.name} return",
             )
         operations.append(
@@ -1720,6 +1748,7 @@ def _vif_operations(
                     "name": member.name,
                     "parameters": parameters,
                     "return_type": return_type,
+                    **return_handle,
                     "timing": member.kind,
                 },
             }
@@ -1832,20 +1861,59 @@ def _semantic_vif_enricher(facts, *, value_annotations=None, value_exports=None)
     def binding(actual, *, where):
         return _source_semantic_type_declaration(actual, where=where,
             value_annotations=value_annotations, value_exports=value_exports)
-    def enrich(handle, actual):
-        if handle.get('operations'):
-            return
+
+    def local_binding(actual, native_type, target, *, where):
+        if value_exports is None:
+            return None
+        from .vif_names import vif_module_parts
+        local = value_exports.interface_annotation(actual, native_type.iface.body,
+                                                   vif_module_parts(target)[1:-1], where=where)
+        if local is None:
+            return None
+        annotation, sv_type = local
+        result = _source_binding(annotation, where=where, source_owned=True)
+        result['sv'] = sv_type
+        return result
+
+    def discover(handle, actual):
         target = handle['target_type_name']
-        if target not in operations:
-            _enrich_vif_handle(handle, facts, native_scope=actual.iface.body,
-                               native_type=actual, type_binding=binding)
-            operations[target] = copy.deepcopy(handle['operations'])
-        else:
-            handle['operations'] = copy.deepcopy(operations[target])
+        if target in operations:
+            return
+        operations[target] = ()
+        definition = dict(handle)
+        try:
+            _enrich_vif_handle(definition, facts, native_scope=actual.iface.body,
+                               native_type=actual, type_binding=binding, enrich_vif=discover,
+                               local_value=lambda value, *, where: local_binding(value, actual, target, where=where))
+            operations[target] = definition['operations']
+        except BaseException:
+            operations.pop(target, None)
+            raise
+
+    def attach(handle, seen):
+        target = handle['target_type_name']
+        if target not in operations or target in seen:
+            return
+        seen.add(target)
+        entries = copy.deepcopy(operations[target])
+        handle['operations'] = entries
+        for entry in entries:
+            method = entry['method']
+            for parameter in method['parameters']:
+                if 'handle' in parameter:
+                    attach(parameter['handle'], seen)
+            if 'return_handle' in method:
+                attach(method['return_handle'], seen)
+
+    def enrich(handle, actual):
+        if not handle.get('operations'):
+            discover(handle, actual)
+            attach(handle, set())
     return enrich
 
 
-def _enrich_vif_handle(handle, facts, *, native_scope=None, native_type=None, type_binding=None):
+def _enrich_vif_handle(handle, facts, *, native_scope=None, native_type=None, type_binding=None,
+                       enrich_vif=None, local_value=None):
     if not isinstance(handle, dict) or handle.get("kind") != "virtual_interface":
         return
     if handle.get("operations"):
@@ -1874,7 +1942,8 @@ def _enrich_vif_handle(handle, facts, *, native_scope=None, native_type=None, ty
     if target != expected_target:
         raise SVXInheritanceError(f"virtual interface target {target!r} must be {expected_target!r}")
     handle["operations"] = _vif_operations(target, fact, modport, native_scope=native_scope,
-                                           type_binding=type_binding)
+                                           type_binding=type_binding, enrich_vif=enrich_vif,
+                                           local_value=local_value)
 
 
 def _enrich_virtual_interface_handles(
@@ -1949,6 +2018,8 @@ def _class_declaration(cls: Any) -> dict[str, Any]:
                             if operation.method.return_type is not None
                             else "void"
                         ),
+                        **({"return_handle": handle_declaration(operation.method.return_handle)}
+                           if operation.method.return_handle is not None else {}),
                         "timing": operation.method.timing,
                         "virtual": False,
                         "pure_virtual": False,

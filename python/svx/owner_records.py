@@ -136,8 +136,13 @@ def bind_owner_types(source, native_references):
     def parameters(values):
         return tuple(replace(value, type_binding=binding(value.type_binding), handle=handle(value.handle)) for value in values)
     def handle(value):
-        return (replace(value, sv_type=native_references.get(value.sv_type, value.sv_type),
-                        collection_binding=binding(value.collection_binding)) if value is not None else None)
+        if value is None:
+            return None
+        from .native_handles import uses_concrete_vif
+
+        return replace(value, sv_type=native_references.get(value.sv_type, value.sv_type),
+                       collection_binding=binding(value.collection_binding),
+                       operations=() if uses_concrete_vif(value) else value.operations)
     return replace(source,
         fields=tuple(replace(value, type_binding=binding(value.type_binding), handle=handle(value.handle)) for value in source.fields),
         constructor=replace(source.constructor, parameters=parameters(source.constructor.parameters)) if source.constructor else None,
@@ -178,10 +183,10 @@ def owner_value_dependencies(manifest):
 
 def emit_owner_records(manifest, source_scope, *, native_references=None, inline=False,
                        local_enum_packers=None, native_struct_aliases=False,
-                       visible_scopes=()):
+                       visible_scopes=(), skip_vif_methods=None):
     """Render actual nominal dependencies in the caller's codegen value scope."""
     import svtypes
-    from .native_handles import uses_shared_handle_records
+    from .native_handles import uses_shared_handle_records, local_vif_bridges, scoped_vif_record_ids
     if not inline and uses_shared_handle_records(manifest):
         return ['import svx_scoped_handles_pkg::*;']
     from .inheritance import _manifest_sv_collection_typedefs, _manifest_sv_record_types
@@ -231,7 +236,10 @@ def emit_owner_records(manifest, source_scope, *, native_references=None, inline
                 text = bind_native_struct_declaration(text, model.__name__, native_references[value.symbol],
                                                       packed=data['schema']['packed'], schema=data['schema'])
             lines.append(text)
-    lines.extend(_manifest_sv_collection_typedefs(manifest))
+    if skip_vif_methods is None:
+        skip_vif_methods = set(local_vif_bridges()) | scoped_vif_record_ids()
+    lines.extend(_manifest_sv_collection_typedefs(manifest, skip_vif_methods=skip_vif_methods))
     from .sv_codegen_mode import render_sv_object
-    lines.extend(render_call_record(record, 0) for record in _manifest_sv_record_types(manifest))
+    lines.extend(render_call_record(record, 0) for record in
+                 _manifest_sv_record_types(manifest, skip_vif_methods=skip_vif_methods))
     return lines

@@ -1024,8 +1024,9 @@ Inherited constants may be explicitly selected through the derived class name.
 Package selection still follows declared ownership, not every inherited alias;
 explicit selectors and required signature dependencies can request those aliases.
 Missing required arguments are never filled with guessed types or values.
-Parameterized $unit value ownership remains unfinished. Runnable source and both
-class/function-only paths are in [the closed-alias example](../examples/sv_export/README.md#closed-class-aliases).
+Closed `$unit` class aliases also expose their own value types and constants.
+Runnable package source and both class/function-only paths are in
+[the closed-alias example](../examples/sv_export/README.md#closed-class-aliases).
 Constant manifests use schema2.2.0 with unchanged generator ABI2: optional
 constants entries contain symbol, public SvTypes identity/schema/encoding descriptor
 and canonical hex data encoded exclusively by that codec. The public encoding
@@ -1666,11 +1667,12 @@ imported into package call records. Root-level unit enums/packed structs and
 containers of them can be used by classes in that same unit: their call records
 are emitted in the original owner. A package or different independent unit
 cannot reference those native types. Same-unit class-owned enum/struct runtime
-signatures are supported. Named values from parameterized class specializations
-still need specialization-aware placement; those unfinished
-layouts reject explicitly rather than emitting fake package references.
-Unit classes use the workflow below; ordinary class parameter/localparam snapshots
-are selectable independently, while parameterized $unit value ownership remains unfinished.
+signatures are supported. For a closed specialization, declare a native alias
+such as `typedef Driver#(8) Wide;`. Select `--class Wide` to export its runtime
+bridge, or `--type 'Wide::State'` to export only the value type. A direct
+alias such as `typedef Driver#(8)::State WideState;` is selectable as
+`--type WideState`. Different specializations retain their own native types
+and widths. See the [parameterized unit fixture](../tests/integration/parameterized_unit_values.sv).
 Existing SvTypes value-kind
 limits still apply, including unsupported four-state enums. Struct-kind migration
 and its qualification status are described above; unpacked layout must never be
@@ -1864,8 +1866,12 @@ members. Static interface gateways are inserted into the original interface's
 source copy and initialized by the same startup, without allocating a source
 object. Scalar owner-parameter guards keep each gateway in its matching
 specialization; string, real and four-state scalar parameters are retained.
-Owner type/structured parameters, library-only owner source replacement and
-macro-generated endinterface anchors still need additional placement support.
+For owner type parameters, SVX compares the elaborated native type before
+instantiating a gateway. An owner may close with a macro that expands only to
+its closing keyword. See the
+[typed interface fixture](../tests/integration/instance_owner_type_parameters.sv).
+Structured value parameters, library-only owner replacement and macros
+that expand to several owner declarations still need additional placement support.
 Same-owner named values follow the runtime-value rules above; native class
 handles follow the [source-owner handle rules](CROSS_LANGUAGE_HANDLE_ADAPTERS.md#native-source-owners).
 Owner-local VIF constructor/member/method handles also use the same typed
@@ -1877,14 +1883,24 @@ Parameterized VIF handles resolve defaults, value/type arguments and modports
 against each actual specialization. Different widths and array lengths retain
 separate endpoint identities; equivalent default/explicit forms share one.
 See [parameterized VIF identities](CROSS_LANGUAGE_HANDLE_ADAPTERS.md#virtual-interface-handles).
-Package-defined enum and packed-struct VIF operation types and their supported
-containers also require no extra declarations. Shared typed endpoints bind the
-actual native types explicitly, retaining SvTypes encoding and input/output/
-inout behavior; see the [nominal operation fixture](../tests/integration/scoped_nominal_bus_if.sv).
-Interface-local nominal VIF types, native class/VIF values inside operations,
-other cross-owner native types and alternating owner
-lineages remain unfinished and diagnose rather than emitting a callable wrong
-contract.
+See the [VIF operation type rules](CROSS_LANGUAGE_HANDLE_ADAPTERS.md#owner-local-virtual-interfaces)
+for supported nominal values and handle directions, and for operations that
+require integrated output. In a shared compilation unit, a package export can
+combine alternating lineage with package functions and tasks. Their call
+records follow native type declarations, so package enum and struct values
+work without changing the original definitions. Class fields and methods can
+also use native enum and struct values across packages in the same compilation
+unit. SVX places records after their native type declarations and before the
+bridge that first uses them. A type used only by a later derived class can stay
+in that class's package; later bridges import existing shared records instead
+of declaring a second SV record type. Use `--sv-compilation-unit` when the
+packages are supplied as separate files in one unit.
+
+Package functions and tasks in this layout can also exchange scalar package
+class handles without making their classes additional export targets. VIF
+handles and supported handle collections use the same typed adapters as
+class bridges. See the [VIF placement rules](CROSS_LANGUAGE_HANDLE_ADAPTERS.md#virtual-interface-handles).
+Every native type must be visible to each class bridge that actually uses it.
 
 ## Lexically Visible SV Ancestors
 

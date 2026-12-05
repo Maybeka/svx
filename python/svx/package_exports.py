@@ -1,8 +1,9 @@
 """Package callable endpoints on the existing static SvTypes call transport."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import ast
 import builtins
+import json
 import keyword
 from pathlib import PurePosixPath
 import symtable
@@ -221,7 +222,9 @@ def merge_callable_sources(manifest, sources):
     return sources
 
 
-def emit_sv_package_callables(manifest, *, has_records, has_handles, startup_registrations=None):
+def emit_sv_package_callables(manifest, *, has_records, has_handles, startup_registrations=None,
+                              owner_records=False, callable_handles=None, vif_bridges=None,
+                              shared_handles=None):
     from .inheritance import _emit_sv_static_gateway, _sv_value_package_imports, _sv_startup_collector
 
     lines = []
@@ -234,8 +237,66 @@ def emit_sv_package_callables(manifest, *, has_records, has_handles, startup_reg
             lines.append('  import svx_call_records_pkg::*;')
         if has_handles:
             lines.append('  import svx_external_handles_pkg::*;')
-        lines.extend(_emit_sv_static_gateway(owner, gateway_name='PackageGateway',
+        if callable_handles:
+            lines.append(f'  import {callable_handles}::*;')
+        for name, adapter_package in (shared_handles or {}).items():
+            lines.append(f'  import {adapter_package}::{name};')
+        if owner_records:
+            from .inheritance import _handle_adapter_name, _method_native_handles
+            from .owner_records import emit_owner_records, with_local_call_records
+
+            local = replace(manifest, classes=(owner,), callables=())
+            references = {value.symbol: value.native_reference for value in manifest.value_types}
+            packers = {}
+            records = with_local_call_records(emit_owner_records)(
+                local, None, native_references=references, inline=True,
+                local_enum_packers=packers, native_struct_aliases=True, skip_vif_methods=vif_bridges)
+            for original, packer in packers.items():
+                records = [line.replace(original + '::', packer + '::') for line in records]
+            lines.extend(records)
+            if not callable_handles:
+                adapters = dict.fromkeys(handle for method in owner.methods for handle in _method_native_handles(method))
+                for handle in adapters:
+                    lines.append(f'  typedef svx_pkg::svx_class_reference#({handle.sv_type}, '
+                                 f'{json.dumps(handle.target_type_name)}) {_handle_adapter_name(handle)};')
+        render_gateway = with_local_call_records(_emit_sv_static_gateway) if owner_records else _emit_sv_static_gateway
+        options = {}
+        if callable_handles:
+            from .inheritance import _handle_adapter_name, _sv_handle_value_type
+
+            def native_handle_type(binding):
+                package = (shared_handles or {}).get(_handle_adapter_name(binding), callable_handles)
+                return _sv_handle_value_type(binding, adapter_package=package)
+
+            options['native_handle_type'] = native_handle_type
+        lines.extend(render_gateway(owner, gateway_name='PackageGateway',
             dispatcher_name='PackageDispatcher', instance_name='package_dispatcher', inherit_source=False,
-            register_startup=_sv_startup_collector(startup_registrations, package)))
+            register_startup=_sv_startup_collector(startup_registrations, package), **options))
         lines.append(f'endpackage : {package}')
     return lines
+
+
+def emit_handle_scope(manifest, package, vif_bridges, bindings, *, imports=()):
+    """Emit concrete adapters after their native types, with owner-local records."""
+    from .inheritance import ForeignClass, _emit_sv_external_handle_adapters
+    from .owner_records import emit_owner_records, with_local_call_records
+
+    methods = {operation.method.canonical_id: operation.method for binding in bindings
+               for operation in binding.operations if operation.method.canonical_id not in vif_bridges}
+    owner = ForeignClass('svx-internal://package-vif-records', 'sv', 'SVXVifRecords',
+                         tuple(methods.values()), None)
+    packs = {}
+    records = with_local_call_records(emit_owner_records)(
+        replace(manifest, classes=(owner,), callables=()), None, inline=True,
+        native_references={value.symbol: value.native_reference for value in manifest.value_types
+                           if not value.interface_owner},
+        local_enum_packers=packs, native_struct_aliases=True,
+        skip_vif_methods=set(vif_bridges) | methods.keys())
+    endpoints = with_local_call_records(_emit_sv_external_handle_adapters)(
+        manifest, package_name=None, bindings=bindings, import_call_records=False, vif_bridges=vif_bridges)
+    body = '\n'.join([*records, *endpoints])
+    for original, packer in packs.items():
+        body = body.replace(original + '::', packer + '::')
+    return [f'package {package};', '  import svx_pkg::*;', '  import svtypes_pkg::*;',
+            *(f'  import {name}::*;' for name in imports),
+            body, f'endpackage : {package}']

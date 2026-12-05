@@ -9,10 +9,22 @@ _targets = ContextVar('svx_native_handle_targets', default=frozenset())
 _aliases = ContextVar('svx_native_handle_aliases', default=None)
 _record_targets = ContextVar('svx_shared_handle_record_targets', default=frozenset())
 _nominal_types = ContextVar('svx_native_handle_nominal_types', default=None)
+_forwarded_codecs = ContextVar('svx_native_handle_forwarded_codecs', default=None)
+_local_vif_bridges = ContextVar('svx_native_local_vif_bridges', default=None)
+_concrete_vifs = ContextVar('svx_scoped_concrete_vifs', default=None)
+_CONCRETE_PACKAGE = 'svx_scoped_vif_handles_pkg'
+
+
+def local_vif_bridges():
+    return _local_vif_bridges.get() or {}
 
 
 def uses_generic_handle(binding):
-    return binding.target_type_name in _targets.get()
+    return binding.target_type_name in _targets.get() or uses_concrete_vif(binding)
+
+
+def uses_concrete_vif(binding):
+    return binding.target_type_name in (_concrete_vifs.get() or {})
 
 
 def uses_bound_call_records(binding):
@@ -29,34 +41,105 @@ def generic_handle_reference(binding, stem):
 
 
 def generic_handle_specialization(binding, stem):
+    if uses_concrete_vif(binding):
+        return f'{_CONCRETE_PACKAGE}::{stem}'
+    from .inheritance import _handle_adapter_stem
+    from .vif_local_values import forwarded_expression
+
+    if binding.collection_binding is not None:
+        scalar = replace(binding, collection_binding=None)
+        adapter = generic_handle_specialization(scalar, _handle_adapter_stem(scalar))
+        return f'svx_scoped_handles_pkg::{stem}#({binding.sv_type}, {adapter})'
     types = (_nominal_types.get() or {}).get(binding.target_type_name, ())
-    arguments = ', '.join((binding.sv_type, *(value.native_reference for value in types)))
+    forwarded = (_forwarded_codecs.get() or {}).get(binding.target_type_name, ())
+    codecs = (forwarded_expression(item, generic_handle_specialization(item, _handle_adapter_stem(item)),
+                                  instance=False) for item in forwarded)
+    arguments = ', '.join((binding.sv_type, *(value.native_reference for value in types), *codecs))
     return f'svx_scoped_handles_pkg::{stem}#({arguments})'
 
 
 def with_native_handle_adapters(function):
     @wraps(function)
     def wrapped(manifest, *args, **kwargs):
-        from .inheritance import _all_manifest_classes, _manifest_handle_bindings
+        from .inheritance import _all_manifest_classes
 
-        if _targets.get() or not any(owner.source_scope is not None for owner in _all_manifest_classes(manifest)):
+        if _aliases.get() is not None or not any(
+                owner.source_scope is not None for owner in _all_manifest_classes(manifest)):
             return function(manifest, *args, **kwargs)
         from .value_exports import value_modules
+        from .vif_local_values import owner_operations
         with value_modules(manifest.value_types, codegen=True):
-            nominal = {binding.target_type_name: types for binding in _manifest_handle_bindings(manifest)
-                       if binding.collection_binding is None
-                       and (types := _nominal_operation_types(binding, manifest.value_types))}
-            targets = frozenset(binding.target_type_name for binding in _manifest_handle_bindings(manifest)
-                                if binding.collection_binding is None
-                                and (binding.kind == 'sv_class' or _portable_operations(binding)
-                                     or binding.target_type_name in nominal))
-            records = frozenset(source.canonical_id for source in manifest.classes
-                if source.source_scope is not None and _portable_handle_records(
-                    replace(manifest, classes=(source,), callables=())))
-        token = _targets.set(targets)
+            bridges = owner_operations(manifest)
+            bridge_token = _local_vif_bridges.set(bridges)
+            try:
+                return prepare(manifest, *args, **kwargs)
+            finally:
+                _local_vif_bridges.reset(bridge_token)
+
+    def prepare(manifest, *args, **kwargs):
+        from .inheritance import _manifest_handle_bindings
+
+        bindings = _manifest_handle_bindings(manifest)
+        nominal = {binding.target_type_name: types for binding in bindings
+                   if binding.collection_binding is None
+                   and (types := _nominal_operation_types(binding, manifest.value_types))}
+        from .vif_local_values import _handle_key, forwarded_handles
+
+        candidates = {binding.target_type_name: binding for binding in bindings
+                      if binding.collection_binding is None
+                      and (binding.kind == 'sv_class' or _portable_operations(binding)
+                           or binding.target_type_name in nominal)}
+        # A generic endpoint can specialize a downstream codec only after all
+        # of its concrete type arguments can be spelled without a type cycle.
+        targets, forwarded = set(), {}
+        bridges = local_vif_bridges()
+        while candidates:
+            ready = []
+            for target, binding in candidates.items():
+                dependencies = tuple({_handle_key(handle): handle for operation in binding.operations
+                                      if operation.method.canonical_id in bridges
+                                      for handle in forwarded_handles(operation.method)}.values())
+                if any(handle.target_type_name not in targets for handle in dependencies):
+                    continue
+                ready.append(target)
+                if dependencies:
+                    forwarded[target] = dependencies
+            if not ready:
+                break
+            for target in ready:
+                del candidates[target]
+            targets.update(ready)
+        from .inheritance import _method_native_handles
+
+        vif_bindings = {binding.target_type_name: binding for binding in bindings
+                        if binding.kind == 'virtual_interface' and binding.collection_binding is None}
+        edges = {target: set() for target in vif_bindings}
+        for target, binding in vif_bindings.items():
+            for operation in binding.operations:
+                for dependency in _method_native_handles(operation.method):
+                    if dependency.target_type_name in edges:
+                        edges[target].add(dependency.target_type_name)
+                        edges[dependency.target_type_name].add(target)
+        # Keep one endpoint family per connected VIF group, even if a generic
+        # view in that group would be viable in isolation.
+        concrete = set(vif_bindings) - targets
+        pending = list(concrete)
+        while pending:
+            new = edges[pending.pop()] - concrete
+            concrete.update(new)
+            pending.extend(new)
+        concrete_vifs = {target: binding for target, binding in vif_bindings.items() if target in concrete}
+        targets.difference_update(concrete)
+        nominal = {target: types for target, types in nominal.items() if target in targets}
+        records = frozenset(source.canonical_id for source in manifest.classes
+            if source.source_scope is not None and _portable_handle_records(
+                replace(manifest, classes=(source,), callables=()), concrete=concrete))
+        token = _targets.set(frozenset(targets))
         alias_token = _aliases.set({})
         record_token = _record_targets.set(records)
         nominal_token = _nominal_types.set(nominal)
+        codec_token = _forwarded_codecs.set(forwarded)
+        concrete_token = _concrete_vifs.set(concrete_vifs)
         try:
             return function(manifest, *args, **kwargs)
         finally:
@@ -64,7 +147,71 @@ def with_native_handle_adapters(function):
             _aliases.reset(alias_token)
             _record_targets.reset(record_token)
             _nominal_types.reset(nominal_token)
+            _forwarded_codecs.reset(codec_token)
+            _concrete_vifs.reset(concrete_token)
     return wrapped
+
+
+def scoped_vif_record_ids():
+    return {operation.method.canonical_id for binding in (_concrete_vifs.get() or {}).values()
+            for operation in binding.operations}
+
+
+def emit_scoped_vif_source(manifest, trees, insertions):
+    concrete = _concrete_vifs.get()
+    if not concrete:
+        return None
+    from pyslang.syntax import SyntaxKind
+    from .inheritance import _handle_adapter_stem, _manifest_handle_bindings, _method_native_handles
+    from .owner_records import owner_value_dependencies
+    from .package_exports import emit_handle_scope
+    from .vif_local_values import insert_source, restore_source_location
+    from .vif_names import vif_module_parts
+
+    bindings = _manifest_handle_bindings(manifest)
+    names = {_handle_adapter_stem(binding) for binding in bindings if binding.target_type_name in concrete}
+    for binding in concrete.values():
+        for operation in binding.operations:
+            for dependency in _method_native_handles(operation.method):
+                names.add(_handle_adapter_stem(dependency))
+                names.add(_handle_adapter_stem(replace(dependency, collection_binding=None)))
+    selected = tuple(binding for binding in bindings if _handle_adapter_stem(binding) in names)
+    interfaces = {vif_module_parts(target)[1] for target in concrete}
+    # Native definitions supplied by the project must be visible before their
+    # adapter package. Place it at the last required source declaration.
+    packages = {binding.sv_type.partition('::')[0] for binding in selected
+                if binding.kind == 'sv_class' and '::' in binding.sv_type}
+    from .inheritance import ForeignClass
+    local_methods = local_vif_bridges()
+    owner = ForeignClass('svx-internal://scoped-vif-records', 'sv', 'SVXVifRecords',
+                         tuple(operation.method for binding in concrete.values() for operation in binding.operations
+                               if operation.method.canonical_id not in local_methods), None)
+    packages.update(value.symbol.partition('::')[0] for value in
+                    owner_value_dependencies(replace(manifest, classes=(owner,), callables=()))
+                    if value.source_scope is None and not value.interface_owner)
+    anchor = None
+    for index, (_, tree) in enumerate(trees):
+        roots = [tree.root] if hasattr(tree.root, 'header') else tree.root.members
+        for node in roots:
+            if node.kind == SyntaxKind.InterfaceDeclaration and node.header.name.valueText in interfaces:
+                interfaces.remove(node.header.name.valueText)
+                anchor = index, tree, node.sourceRange.end
+            elif node.kind == SyntaxKind.PackageDeclaration and node.header.name.valueText in packages:
+                anchor = index, tree, node.sourceRange.end
+    if interfaces:
+        from .errors import SVXInheritanceError
+        raise SVXInheritanceError('scoped VIF adapters require original interface declarations in source copies: '
+                                  + ', '.join(sorted(interfaces)))
+    targets_token, concrete_token = _targets.set(frozenset()), _concrete_vifs.set(None)
+    try:
+        lines = emit_handle_scope(manifest, _CONCRETE_PACKAGE, local_vif_bridges(), selected)
+    finally:
+        _targets.reset(targets_token)
+        _concrete_vifs.reset(concrete_token)
+    index, tree, location = anchor
+    insert_source(tree, insertions, location, '\n`include "sv/svx_accessors.svh"\n' + '\n'.join(lines) +
+                  '\n' + restore_source_location(tree.sourceManager, location))
+    return index
 
 
 def register_native_handle_alias(binding, reference):
@@ -72,11 +219,12 @@ def register_native_handle_alias(binding, reference):
     _aliases.get()[(_handle_adapter_stem(binding), binding.sv_type)] = reference
 
 
-def _portable_handle_records(manifest):
+def _portable_handle_records(manifest, *, concrete=()):
     import svtypes
     from .inheritance import _codec_from_spec, _manifest_handle_bindings, _transport_owners
 
-    if not _manifest_handle_bindings(manifest):
+    handles = _manifest_handle_bindings(manifest)
+    if not handles or any(binding.target_type_name in concrete for binding in handles):
         return False
     for owner in _transport_owners(manifest):
         bindings = [field.type_binding for field in owner.fields]
@@ -88,7 +236,7 @@ def _portable_handle_records(manifest):
         if any(not _portable_schema(svtypes.schema_descriptor(_codec_from_spec(binding.runtime_spec())).schema)
                for binding in bindings):
             return False
-    if any(not _portable_operations(binding) for binding in _manifest_handle_bindings(manifest)):
+    if any(not _portable_operations(binding) for binding in handles):
         return False
     return True
 
@@ -107,13 +255,15 @@ def _portable_schema(schema):
 def _portable_operations(binding):
     import svtypes
     from .inheritance import _codec_from_spec
+    bridges = local_vif_bridges()
+    operations = tuple(operation for operation in binding.operations if operation.method.canonical_id not in bridges)
     if any(operation.method.return_handle is not None or
            any(parameter.handle is not None for parameter in operation.method.parameters)
-           for operation in binding.operations):
+           for operation in operations):
         return False
-    types = [parameter.type_binding for operation in binding.operations
+    types = [parameter.type_binding for operation in operations
              for parameter in operation.method.parameters]
-    types.extend(operation.method.return_type for operation in binding.operations
+    types.extend(operation.method.return_type for operation in operations
                  if operation.method.return_type is not None)
     for value in types:
         codec = _codec_from_spec(value.runtime_spec())
@@ -126,6 +276,8 @@ def _nominal_operation_types(binding, values):
     """Select actual named value dependencies, never infer native type by value."""
     import svtypes
     from .inheritance import _codec_from_spec
+    if any(operation.method.canonical_id in local_vif_bridges() for operation in binding.operations):
+        return ()
     if binding.kind != 'virtual_interface' or any(operation.method.return_handle is not None or
             any(parameter.handle is not None for parameter in operation.method.parameters)
             for operation in binding.operations):
@@ -173,7 +325,8 @@ def _portable_vif_manifest(manifest):
         return replace(binding, operations=tuple(replace(operation, method=replace(operation.method,
             parameters=tuple(replace(parameter, type_binding=value(parameter.type_binding))
                              for parameter in operation.method.parameters),
-            return_type=value(operation.method.return_type))) for operation in binding.operations))
+            return_type=value(operation.method.return_type)))
+            if operation.method.canonical_id not in local_vif_bridges() else operation for operation in binding.operations))
     def parameters(items):
         return tuple(replace(item, handle=handle(item.handle)) for item in items)
     def owner(source):
@@ -240,7 +393,7 @@ def emit_native_handle_adapters(manifest):
 
     manifest = _portable_vif_manifest(manifest)
     bindings = tuple(replace(binding, sv_type='SVXNativeHandleType')
-                     for binding in _manifest_handle_bindings(manifest) if uses_generic_handle(binding))
+                     for binding in _manifest_handle_bindings(manifest) if binding.target_type_name in _targets.get())
     if not bindings:
         return ''
     token = _targets.set(frozenset())
@@ -249,7 +402,8 @@ def emit_native_handle_adapters(manifest):
         declarations, scopes = with_local_call_records(_emit_nominal_call_records)(manifest, bindings)
         lines = with_local_call_records(_emit_sv_external_handle_adapters)(manifest,
             package_name='svx_scoped_handles_pkg', bindings=bindings,
-            native_type_parameter='SVXNativeHandleType', native_call_records=scopes)
+            native_type_parameter='SVXNativeHandleType', native_call_records=scopes,
+            vif_bridges=local_vif_bridges(), native_forwarded_codecs=_forwarded_codecs.get())
         offset = lines.index('  import svtypes_pkg::*;') + 1
         lines[offset:offset] = declarations
         classes = tuple(source for source in manifest.classes if source.canonical_id in _record_targets.get())
@@ -258,7 +412,8 @@ def emit_native_handle_adapters(manifest):
                    for operation in binding.operations}
         missing = {operation.method.canonical_id: operation.method for binding in bindings
                    if binding.target_type_name not in scopes
-                   for operation in binding.operations if operation.method.canonical_id not in covered}
+                   for operation in binding.operations if operation.method.canonical_id not in covered
+                   and operation.method.canonical_id not in local_vif_bridges()}
         if missing:
             from .inheritance import ForeignClass
             # VIF dispatch records must not depend on whether the consuming API

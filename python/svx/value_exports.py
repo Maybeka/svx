@@ -57,6 +57,7 @@ class ValueExport:
     schema_json: str
     source_scope_json: str | None = field(default=None, kw_only=True)
     default_class_owners: tuple[str, ...] = field(default=(), kw_only=True)
+    interface_owner: str | None = field(default=None, kw_only=True)
 
     @property
     def native_reference(self):
@@ -88,7 +89,8 @@ class ValueExport:
         return {'symbol': self.symbol, 'svtypes': json.loads(self.identity_json),
                 'schema': json.loads(self.schema_json),
                 **({'default_class_owners': list(self.default_class_owners)} if self.default_class_owners else {}),
-                **({'source_scope': self.source_scope} if self.source_scope is not None else {})}
+                **({'source_scope': self.source_scope} if self.source_scope is not None else {}),
+                **({'interface_owner': self.interface_owner} if self.interface_owner else {})}
 
 
 @dataclass(frozen=True)
@@ -142,7 +144,7 @@ def parse_value_exports(items):
         raise SVXInheritanceError('root.value_types must be a list')
     result, seen = [], set()
     for item in items:
-        if not isinstance(item, dict) or set(item) - {'source_scope', 'default_class_owners'} != {'symbol', 'svtypes', 'schema'}:
+        if not isinstance(item, dict) or set(item) - {'source_scope', 'default_class_owners', 'interface_owner'} != {'symbol', 'svtypes', 'schema'}:
             raise SVXInheritanceError('value export requires symbol, public SvTypes identity and schema')
         symbol = item['symbol']
         scope = item.get('source_scope')
@@ -170,7 +172,8 @@ def parse_value_exports(items):
         owners = item.get('default_class_owners', [])
         if (not isinstance(owners, list) or any(not isinstance(owner, str) or
                 len(owner.split('::')) < 2 or not symbol.startswith(owner + '::') or
-                not all(_identifier(part) for part in owner.split('::')) for owner in owners)
+                not all(_identifier(part) or (part == '$unit' and index == 0 and scope is not None and not instance)
+                        for index, part in enumerate(owner.split('::'))) for owner in owners)
                 or len(owners) != len(set(owners))):
             raise SVXInheritanceError(f'invalid default class owners for {symbol!r}')
         if not isinstance(item['svtypes'], dict) or not isinstance(item['schema'], dict):
@@ -178,10 +181,16 @@ def parse_value_exports(items):
         from .struct_contract import validate_struct_metadata
         validate_struct_metadata(item['svtypes'], where=f'{symbol}.identity')
         validate_struct_metadata(item['schema'], where=f'{symbol}.schema')
+        interface_owner = item.get('interface_owner')
+        if 'interface_owner' in item and (not _identifier(interface_owner) or scope is not None
+                or owners or parts[0] != interface_owner or item['schema'].get('kind') not in {'enum', 'struct'}
+                or (len(parts) > 2 and (not parts[1].startswith('params_')
+                    or any(not part.startswith('part_') for part in parts[2:-1])))):
+            raise SVXInheritanceError(f'invalid interface-owned value metadata for {symbol!r}')
         result.append(ValueExport(symbol, json.dumps(item['svtypes'], sort_keys=True),
                                   json.dumps(item['schema'], sort_keys=True),
                                   source_scope_json=json.dumps(scope, sort_keys=True) if scope is not None else None,
-                                  default_class_owners=tuple(owners)))
+                                  default_class_owners=tuple(owners), interface_owner=interface_owner))
     return tuple(result)
 
 

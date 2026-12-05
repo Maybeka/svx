@@ -1,5 +1,6 @@
 import io
 import json
+from pathlib import Path
 
 import pytest
 
@@ -173,15 +174,36 @@ module tb;owner#(8,"left") a();owner#(13,"right") b();endmodule
     assert "(FLAGS === 4'bx01z)" in copied
 
 
-def test_interface_static_type_parameter_placement_has_explicit_pending_diagnostic(tmp_path):
+@pytest.mark.parametrize('macro_close', [False, True])
+def test_interface_static_type_parameter_placement_uses_actual_specialization(tmp_path, macro_close):
+    source = Path(__file__).resolve().parents[1] / 'integration' / 'instance_owner_type_parameters.sv'
+    output = tmp_path / 'generated'
+    command = ['export', '--audit', '--class',
+               *(f'instance_owner_type_parameters_tb.{owner}.Driver' for owner in ('a', 'b', 'c')),
+               '--sv-source', str(source), '--out', str(output)]
+    if macro_close:
+        command.extend(['-D', 'INSTANCE_OWNER_CLOSING_MACRO'])
+    assert main(command, out=io.StringIO()) == 0
+    assert main(command + ['--check'], out=io.StringIO()) == 0
+    text = (output / 'sv/source.sv').read_text(encoding='utf-8')
+    assert text.count('(type(T) == type(int))') == 2
+    assert text.count('(type(T) == type(string))') == 1
+    assert 'type(T) == type(real)' not in text
+    if macro_close:
+        assert text.index('type(T) == type(string)') < text.index('`INSTANCE_OWNER_END')
+
+
+def test_interface_closing_macro_with_other_declarations_is_rejected(tmp_path):
     source = tmp_path / 'design.sv'
-    source.write_text('''interface owner#(parameter type T=int);
-class Driver;static function int sample();return 1;endfunction endclass
-endinterface module tb;owner a();endmodule
+    source.write_text('''`define END_OWNER int last; endinterface
+interface owner;
+class Driver; static function int sample(); return 1; endfunction endclass
+`END_OWNER
+module tb; owner a(); endmodule
 ''', encoding='utf-8')
-    with pytest.raises(SVXInheritanceError, match='owner type parameters remains unfinished'):
+    with pytest.raises(SVXInheritanceError, match='closing macro must expand only'):
         main(['export', '--audit', '--class', 'tb.a.Driver', '--sv-source', str(source),
-              '--out', str(tmp_path/'generated')], out=io.StringIO())
+              '--out', str(tmp_path / 'generated')], out=io.StringIO())
 
 
 def test_package_only_mode_does_not_silently_guess_an_instance(project, tmp_path):

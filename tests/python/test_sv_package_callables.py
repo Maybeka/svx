@@ -11,7 +11,7 @@ import pytest
 from svx.cli import main
 from svx.declarations import enrich_virtual_interface_manifest, manifest_dict, manifest_from_declarations
 from svx.errors import SVXInheritanceError
-from svx.inheritance import emit_python_mirrors, emit_sv_mirrors, parse_manifest
+from svx.inheritance import emit_python_mirrors, emit_sv_mirrors, load_manifest, parse_manifest
 
 pytest.importorskip('pyslang')
 
@@ -293,16 +293,15 @@ endpackage
     assert enriched.callables[0].method.return_handle.operations
 
 
-@pytest.mark.parametrize('type_name', ['Item', 'Items'])
-def test_vif_native_handle_values_are_not_mistaken_for_structural_aliases(tmp_path, type_name):
+def test_vif_bounded_handle_queue_is_not_mistaken_for_an_unbounded_queue(tmp_path):
     source = tmp_path / 'handles.sv'
     source.write_text('''package types;
   class Item; endclass
-  typedef Item Items[$];
+  typedef Item Items[$:2];
 endpackage
 interface bus_if;
   import types::*;
-  function automatic void consume(input ''' + type_name + ''' value); endfunction
+  function automatic void consume(input Items value); endfunction
   modport view(import consume);
 endinterface
 package api;
@@ -311,10 +310,86 @@ package api;
   endfunction
 endpackage''', encoding='utf-8')
     output = tmp_path / 'generated'
-    with pytest.raises(SVXInheritanceError, match='consume.value.*native handle binding'):
+    with pytest.raises(SVXInheritanceError, match='consume.value.*bounded queue'):
         main(['export', '--audit', '--callable', 'api::echo', '--sv-source', str(source),
               '--out', str(output)], out=io.StringIO())
     assert not (output / 'inheritance.json').exists()
+
+
+@pytest.mark.parametrize('mode', [(), ('--audit',), ('--integrated', '--audit')])
+def test_vif_class_handle_methods_discover_dependencies_and_generate(tmp_path, mode):
+    source = Path(__file__).parents[1] / 'integration/vif_class_handles.sv'
+    output = tmp_path / 'generated'
+    assert main(['export', '--class', 'vif_handle_api::Owner', '--sv-source', str(source),
+                 '--out', str(output), *mode], out=io.StringIO()) == 0
+    manifest_path = output / 'inheritance.json'
+    manifest = load_manifest(manifest_path)
+    assert {cls.symbol for cls in manifest.classes} == {'vif_handle_api::Owner'}
+    owner = manifest.classes[0]
+    bus = next(method.return_handle for method in owner.methods if method.name == 'get_bus')
+    methods = {item.method.name: item.method for item in bus.operations}
+    assert 'hidden' not in methods
+    function, task = methods['exchange'], methods['swap']
+    target = function.return_handle
+    assert target.sv_type == 'vif_handle_types::Item'
+    assert target.target_type_name == 'sv://vif_handle_types/Item'
+    assert [item.handle for item in function.parameters + task.parameters] == [target] * 4
+    assert [item.direction for item in task.parameters] == ['output', 'inout']
+    items = methods['echo_items'].return_handle
+    assert items.target_type_name == target.target_type_name
+    assert items.collection_binding is not None
+    assert parse_manifest(manifest_dict(manifest), source_path=manifest_path) == manifest
+    sv = '\n'.join(path.read_text() for path in output.rglob('*.sv'))
+    assert sv.index('extends svx_class_reference#(vif_handle_types::Item,') < sv.index('this.value.exchange(')
+    assert '_svx__ref_Item::decode(req.incoming,' in sv
+    assert '_svx__ref_Item::encode(_svx__result)' in sv
+
+
+@pytest.mark.parametrize('mode', [(), ('--integrated', '--audit')])
+def test_nested_vif_operations_generate_restricted_dependency_view(tmp_path, mode):
+    source = Path(__file__).parents[1] / 'integration/vif_operation_handles.sv'
+    output = tmp_path / 'generated'
+    main(['export', '--class', 'nested_vif_api::Owner', '--sv-source', str(source),
+          '--out', str(output), *mode], out=io.StringIO())
+    manifest_path = output / 'inheritance.json'
+    manifest = load_manifest(manifest_path)
+    assert parse_manifest(manifest_dict(manifest), source_path=manifest_path) == manifest
+    outer = next(method.return_handle for method in manifest.classes[0].methods if method.name == 'get_bus')
+    methods = {op.method.name: op.method for op in outer.operations}
+    leaf = methods['exchange'].return_handle
+    assert leaf.target_type_name == 'sv-vif://nested_leaf_if/access'
+    assert methods['swap'].parameters[1].handle.target_type_name == leaf.target_type_name
+    for parameter in methods['echo_pair'].parameters:
+        assert parameter.handle.target_type_name == leaf.target_type_name
+        assert parameter.handle.collection_binding is not None
+    from svx.inheritance import _manifest_handle_bindings
+    resolved = next(binding for binding in _manifest_handle_bindings(manifest)
+                    if binding.target_type_name == leaf.target_type_name and binding.collection_binding is None)
+    assert {op.method.name for op in resolved.operations} == {'read_data', 'write_data'}
+    view = output / 'python/svx_vif/nested_leaf_if/access.py'
+    assert view.is_file() and 'read_hidden' not in view.read_text()
+    sv = '\n'.join(path.read_text() for path in output.rglob('*.sv'))
+    assert sv.index('endclass : _svx__ref_virtual_nested_leaf_if_access') < sv.index('this.value.exchange(')
+
+
+@pytest.mark.parametrize('mode', [(), ('--integrated', '--audit')])
+def test_cyclic_vif_operation_dependencies_emit_finite_graphs(tmp_path, mode):
+    from svx.inheritance import _manifest_handle_bindings
+
+    source = Path(__file__).parents[1] / 'integration' / 'vif_cyclic_handles.sv'
+    output = tmp_path / 'generated'
+    assert main(['export', '--package', 'vif_cycle_api', '--sv-source', str(source),
+                 '--out', str(output), *mode], out=io.StringIO()) == 0
+    path = output / 'inheritance.json'
+    manifest = load_manifest(path)
+    assert parse_manifest(manifest_dict(manifest), source_path=path) == manifest
+    bindings = {binding.target_type_name: set(op.method.name for op in binding.operations)
+                for binding in _manifest_handle_bindings(manifest) if binding.collection_binding is None}
+    assert bindings == {'sv-vif://vif_cycle_left/full': {'echo', 'peer', 'cycle_queue', 'read_tag',
+                                                       'write_tag', 'read_hidden', 'write_hidden'},
+                        'sv-vif://vif_cycle_right/access': {'peer', 'read_tag'}}
+    text = '\n'.join(path.read_text() for path in output.rglob('*.sv'))
+    assert 'typedef class _svx__ref_virtual_vif_cycle_left_full;' in text
 
 
 def test_callable_aliases_do_not_shadow_user_formals(tmp_path):

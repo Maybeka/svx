@@ -162,6 +162,35 @@ def native_scope_insertions(compilation, entries, *, manager=None, reachable_buf
     anchored = {}
     generated_names = set()
     lexical_declarations = set()
+    closing_macros = set()
+
+    def expansion_start(location):
+        while manager.isMacroLoc(location):
+            location = manager.getExpansionRange(location).start
+        return location
+
+    def scope_end_location(node, token):
+        location = token.location
+        if not manager.isMacroLoc(location):
+            return location
+        source = expansion_start(location)
+        key = source.buffer, source.offset
+        if key in closing_macros:
+            return source
+        tokens = []
+
+        def collect(item):
+            if (type(item).__name__ == 'Token' and manager.isMacroLoc(item.location)
+                    and expansion_start(item.location) == source):
+                tokens.append(item.location)
+
+        while node.parent is not None:
+            node = node.parent
+        node.visit(collect)
+        if tokens != [location]:
+            raise SVXInheritanceError('native owner closing macro must expand only to its closing keyword')
+        closing_macros.add(key)
+        return source
 
     def anchor(location, text, name):
         if not manager.isFileLoc(location):
@@ -175,12 +204,27 @@ def native_scope_insertions(compilation, entries, *, manager=None, reachable_buf
                  + json.dumps(str(manager.getFileName(location)), ensure_ascii=False) + ' 0\n')
         anchored.setdefault((location.buffer, location.offset), []).append(chunk)
 
-    def scalar_condition(scope, location):
+    def placement_condition(scope, location):
         conditions = []
         instance = scope.kind.name == 'InstanceBody'
         for parameter in scope:
             if parameter.kind.name == 'TypeParameter' and not parameter.isLocalParam:
-                raise SVXInheritanceError('native source placement for owner type parameters remains unfinished')
+                from .sv_scan import _canonical_sv_handle_type
+
+                if not manager.isBeforeInCompilationUnit(parameter.location, location):
+                    raise SVXInheritanceError(f'owner type parameter {parameter.name} is not visible at its placement guard')
+                target = parameter.targetType.type
+                concrete = target.canonicalType
+                if concrete.isClass or concrete.isVirtualInterface:
+                    spelling = _canonical_sv_handle_type(concrete)
+                elif target.kind.name == 'TypeAlias':
+                    spelling = target.lexicalPath
+                elif concrete.isIntegral or concrete.isString or concrete.isFloating:
+                    spelling = str(concrete)
+                else:
+                    raise SVXInheritanceError(f'owner type parameter {parameter.name} requires a named native type at its placement guard: {target}')
+                conditions.append(f'(type({parameter.name}) == type({spelling}))')
+                continue
             if parameter.kind.name != 'Parameter':
                 continue
             if instance and parameter.isLocalParam:
@@ -210,11 +254,12 @@ def native_scope_insertions(compilation, entries, *, manager=None, reachable_buf
                 token = getattr(node, 'endmodule' if leaf.kind.name == 'InstanceBody' else 'end', None)
                 if token is None or token.isMissing:
                     raise SVXInheritanceError('lexical adapter declarations require a native scope ending')
-                declaration = (token.location.buffer, token.location.offset, entry['name'], entry['text'])
+                location = scope_end_location(node, token)
+                declaration = (location.buffer, location.offset, entry['name'], entry['text'])
                 if declaration in lexical_declarations:
                     continue
                 lexical_declarations.add(declaration)
-                anchor(token.location, entry['text'], entry['name'])
+                anchor(location, entry['text'], entry['name'])
                 continue
             previous = None
             if guarded:
@@ -226,7 +271,7 @@ def native_scope_insertions(compilation, entries, *, manager=None, reachable_buf
                         if node is None:
                             raise SVXInheritanceError(f'cannot anchor parent scope guard for {path}')
                     location = node.sourceRange.start
-                    condition = scalar_condition(parent, location)
+                    condition = placement_condition(parent, location)
                     if previous is not None:
                         condition = f'{previous} && ({condition})'
                     previous = entry['name'] + f'_scope_{depth}'
@@ -238,8 +283,8 @@ def native_scope_insertions(compilation, entries, *, manager=None, reachable_buf
             token = getattr(node, 'endmodule' if leaf.kind.name == 'InstanceBody' else 'end', None)
             if token is None or token.isMissing:
                 raise SVXInheritanceError('single-item generate needs source wrapping; this layout remains unfinished')
-            location = token.location
-            condition = scalar_condition(leaf, location) if guarded else '1'
+            location = scope_end_location(node, token)
+            condition = placement_condition(leaf, location) if guarded else '1'
             if previous is not None:
                 condition = f'{previous} && ({condition})'
             anchor(location, f'if ({condition}) begin : {entry["name"]}\n' + entry['text']

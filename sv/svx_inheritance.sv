@@ -1236,6 +1236,22 @@ task automatic svx_shutdown();
   svx_runtime_shutdown();
 endtask
 
+interface class _svx__handle_codec #(type T=int, type W=svtypes_pkg::remote_ref);
+  pure virtual function W _svx__encode(input T value);
+  pure virtual function bit _svx__decode(input W reference, output T value, output string error);
+endclass
+
+class _svx__handle_codec_adapter #(type T=int, type Adapter=int, type W=svtypes_pkg::remote_ref)
+    implements _svx__handle_codec#(T, W);
+  static _svx__handle_codec_adapter#(T, Adapter, W) _svx__instance = new();
+  virtual function W _svx__encode(input T value);
+    return Adapter::encode(value);
+  endfunction
+  virtual function bit _svx__decode(input W reference, output T value, output string error);
+    return Adapter::decode(reference, value, error);
+  endfunction
+endclass
+
 class svx_class_reference_endpoint #(type T=svx_external_handle, parameter string TARGET="")
     implements svx_external_handle;
   T value;

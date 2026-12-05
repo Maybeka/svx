@@ -110,8 +110,10 @@ def test_failed_handle_classification_does_not_leak_codegen_context(monkeypatch)
     source = ForeignClass('sv://unit/0/Owner', 'sv', '$unit::Owner', (), None,
                           source_scope_json=json.dumps({'kind': 'compilation_unit', 'index': 0}))
     manifest = Manifest(SCHEMA_URI, SCHEMA_VERSION, 2, (), (source,))
-    original = handles._targets.get(), handles._aliases.get(), handles._record_targets.get(), handles._nominal_types.get()
-    def fail(manifest):
+    contexts = (handles._targets, handles._aliases, handles._record_targets, handles._nominal_types,
+                handles._forwarded_codecs, handles._local_vif_bridges, handles._concrete_vifs)
+    original = tuple(context.get() for context in contexts)
+    def fail(manifest, *, concrete):
         raise SVXInheritanceError('classification failed')
     monkeypatch.setattr(handles, '_portable_handle_records', fail)
     @handles.with_native_handle_adapters
@@ -119,7 +121,7 @@ def test_failed_handle_classification_does_not_leak_codegen_context(monkeypatch)
         pytest.fail('emitter must not run after classification failure')
     with pytest.raises(SVXInheritanceError, match='classification failed'):
         emit(manifest)
-    assert (handles._targets.get(), handles._aliases.get(), handles._record_targets.get(), handles._nominal_types.get()) == original
+    assert tuple(context.get() for context in contexts) == original
 
 
 @pytest.mark.parametrize('container', ['unit', 'module', 'interface', 'program', 'generate'])

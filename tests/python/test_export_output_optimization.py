@@ -83,8 +83,8 @@ def test_startup_collector_matches_generated_syntax(tmp_path, monkeypatch):
     original = inheritance.emit_sv_mirrors
     seen = []
 
-    def emit(manifest, *, startup_registrations):
-        bridge = original(manifest, startup_registrations=startup_registrations)
+    def emit(manifest, *, startup_registrations, vif_bridges=None):
+        bridge = original(manifest, startup_registrations=startup_registrations, vif_bridges=vif_bridges)
         manager = SourceManager()
         manager.addUserDirectories(str(cli.sv_dir().parent))
         tree = _pyslang().SyntaxTree.fromText(bridge, manager)

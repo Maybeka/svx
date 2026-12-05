@@ -267,7 +267,7 @@
       },
       {
         "path": "../../../sv/svx_inheritance.sv",
-        "sha256": "3bd4695861d815937a46e5c3e83c4c8cd4a67a36da56c867047f23bdd6e7ccf5"
+        "sha256": "0595cf74fb672f8aa45be9ebfd93a34bebff3c75308a087f8f7d3de06adb1238"
       },
       {
         "path": "../../../sv/svx_ref_service.sv",

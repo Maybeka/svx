@@ -1,5 +1,6 @@
 import io
 import json
+from pathlib import Path
 
 import pytest
 
@@ -48,6 +49,41 @@ p=Packet()
 p.mode.value=Mode.ACTIVE
 p.flags.value=LogicValue.from_string('10xz')
 assert p.mode.value==5 and p.flags.value==LogicValue.from_string('10xz')
+''')
+
+
+@pytest.mark.parametrize('explicit_types', [False, True])
+def test_parameterized_unit_class_aliases_own_distinct_named_runtime_records(tmp_path, explicit_types):
+    source = Path(__file__).resolve().parents[1] / 'integration' / 'parameterized_unit_values.sv'
+    output = tmp_path / 'generated'
+    selection = ['--type', 'Narrow::State', '--type', 'Wide::Payload'] if explicit_types else []
+    assert main(['export', '--audit', '--class', 'Narrow', 'Wide', '--sv-source', str(source), *selection,
+                 '--sv-include-dir', str(source.parents[2]),
+                 '--out', str(output)], out=io.StringIO()) == 0
+    data = json.loads((output / 'inheritance.json').read_text(encoding='utf-8'))
+    values = {value['symbol']: value for value in data['value_types']}
+    assert values['$unit::Narrow::State']['schema']['width'] == 4
+    assert values['$unit::Wide::State']['schema']['width'] == 8
+    text = (output / 'sv/source.sv').read_text(encoding='utf-8')
+    assert 'typedef $unit::Narrow::Payload ' in text
+    assert 'typedef $unit::Wide::Payload ' in text
+    subprocess_import(output, '''from svx_mirror_unit.unit_0 import Narrow, Wide
+assert int(Narrow.State.ACTIVE) == 8 and int(Wide.State.ACTIVE) == 128
+assert Narrow.Payload is not Wide.Payload
+''')
+
+
+def test_parameterized_unit_types_can_be_exported_without_their_classes(tmp_path):
+    source = Path(__file__).resolve().parents[1] / 'integration' / 'parameterized_unit_values.sv'
+    output = tmp_path / 'generated'
+    assert main(['export', '--audit', '--type', 'Narrow::State', '--type', 'Wide::State',
+                 '--constant', 'Narrow::WIDTH', '--constant', 'Wide::WIDTH',
+                 '--sv-source', str(source), '--sv-include-dir', str(source.parents[2]),
+                 '--out', str(output)], out=io.StringIO()) == 0
+    subprocess_import(output, '''from svx_mirror_unit.unit_0 import Narrow, Wide
+assert Narrow.State is not Wide.State
+assert int(Narrow.State.ACTIVE) == 8 and int(Wide.State.ACTIVE) == 128
+assert Narrow.WIDTH == 4 and Wide.WIDTH == 8
 ''')
 
 

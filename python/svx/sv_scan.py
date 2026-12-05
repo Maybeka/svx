@@ -1108,8 +1108,8 @@ def discover_sv_class_declarations(
         if constructor is missing_constructor:
             raise SVXInheritanceError(f"cannot resolve SV class {symbol} in supplied sources")
         unit, instance = _unit_scope(symbol), _instance_scope(symbol)
-        package_values = value_exports is not None and unit is None and instance is None
-        if package_values:
+        class_values = value_exports is not None and instance is None
+        if class_values:
             value_exports.register_class_values(source, symbol, defer=True)
         specialization = None
         if fact.parameter_kinds:
@@ -1238,7 +1238,7 @@ def discover_sv_class_declarations(
                                'ref_layout': discover_ref_layout(
                                    actual_type, binding, where=f'{symbol}.{field.name}',
                                    value_exports=value_exports)})
-        if package_values:
+        if class_values:
             value_exports.publish_class_values(source, symbol)
         declaration = {"canonical_id": class_id, "language": "sv", "symbol": symbol,
                        "constructor": {"initiator": "sv", "parameters": (
@@ -1257,7 +1257,10 @@ def discover_sv_class_declarations(
             # A class typedef keeps its public alias and object identity, but
             # bridge inheritance uses the exact underlying closed type. Some
             # tools miscompile super calls through a generic-class typedef.
-            declaration['native_type'] = _canonical_sv_handle_type(source)
+            native = _canonical_sv_handle_type(source)
+            # The owner-local probe and bridge already live in this unit.
+            # A qualified $unit::G#(...) is resolved as the default by slang.
+            declaration['native_type'] = native.removeprefix('$unit::') if unit is not None else native
         visiting.remove(class_id)
         collected[class_id] = declaration
         return declaration

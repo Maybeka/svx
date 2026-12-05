@@ -1116,10 +1116,8 @@ implementation exceptions are not suppressed.
   across owners. Signal access remains restricted by the declared modport;
   supported structural typedefs in VIF members resolve from the native source
   scope without additional declaration metadata, including callable-only exports.
-  Package-defined enum/packed-struct VIF signals and operations also resolve
-  automatically, with native type binding for input/output/inout and supported
-  containers. Interface-local nominal types still need additional binding.
-  Qualified operation types and remaining bindings are defined in
+  Supported VIF signal and operation types, including when source integration
+  is required, are defined in
   [owner-local VIFs](CROSS_LANGUAGE_HANDLE_ADAPTERS.md#owner-local-virtual-interfaces).
   `--sv-elaboration packages` skips design-instance elaboration and DUT-only
   hierarchy-instantiation library requests while retaining explicit source
@@ -1350,6 +1348,7 @@ private classes inherit their private classification.
 | Private | Channel storage and cancellation | `svx_channel`, `svx_channel_registry`, `svx_channel_put_payload_cancelable`, `svx_channel_get_payload_cancelable`, `svx_channel_peek_payload_cancelable` |
 | Private | Generated payload validation | `svx_require_svtypes_payload`, `svx_require_svtypes_wire_payload`, `svx_payload_to_checked_byte_queue`, `svx_require_unpacked_all` |
 | Private | Object and session interfaces | `svx_dispatchable`, `svx_function_dispatchable`, `svx_static_function_dispatchable`, `svx_static_dispatchable`, `svx_factory`, `svx_external_handle`, `svx_session_resource`, `svx_owner_initializer` |
+| Private | Generated handle codec adapters | `_svx__handle_codec`, `_svx__handle_codec_adapter` |
 | Private | Object registries | `svx_object_id_allocator`, `svx_external_handle_registry`, `svx_inheritance_registry` |
 | Private | Typed class reference adapters | `svx_class_reference`, `svx_class_reference_endpoint` |
 | Private | Callback execution isolation | `svx_callback_contexts`, `svx_inheritance_context_id`, `_svx__python_callback_depth` |

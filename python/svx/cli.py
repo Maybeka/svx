@@ -897,7 +897,7 @@ def _framework_source_proof(path, *, resolved=False, resolve_root=None, package_
             relative = os.path.relpath(source, root)
             if os.path.splitext(relative.split(os.sep, 1)[0])[0] in sys.stdlib_module_names:
                 return ('stdlib', root, os.path.splitext(relative.split(os.sep, 1)[0])[0])
-    packages = ('svx', 'svtypes', 'pyslang')
+    packages = ('svx', 'svtypes', 'pyslang', 'nanobind_backend')
     if package_name in packages:
         packages = (package_name, *(name for name in packages if name != package_name))
     for name in packages:

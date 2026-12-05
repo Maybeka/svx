@@ -661,12 +661,12 @@ def _type_binding(value: Any, where: str, *, allow_void: bool) -> TypeBinding | 
     # SvTypes' collection expression is normalized metadata (e.g. real []),
     # not necessarily a legal pre-name SV type. Validate its actual declaration.
     declaration = (svtypes.sv_declaration(codec, '_svx_type')
-                   if isinstance(codec, (svtypes.Array, svtypes.DynArray, svtypes.AssocArray))
+                   if isinstance(codec, (svtypes.Array, svtypes.DynArray, svtypes.Queue, svtypes.AssocArray))
                    and binding.sv == svtypes.sv_type_expression(codec) else None)
     _check_sv_type(binding.sv, f"{where}.sv", declaration=declaration)
     # Canonical packer metadata may itself contain normalized collection types;
     # the codec-template generator supplies their legal native declarations.
-    if (not isinstance(codec, (svtypes.Array, svtypes.DynArray, svtypes.AssocArray))
+    if (not isinstance(codec, (svtypes.Array, svtypes.DynArray, svtypes.Queue, svtypes.AssocArray))
             or binding.sv_packer != svtypes.sv_packer_expression(codec)):
         _check_sv_type(binding.sv_packer, f"{where}.sv_packer")
     if actual_type_id != binding.unified_type_name:
@@ -687,7 +687,7 @@ def _remote_ref_target(binding: TypeBinding, where: str) -> str:
 
         codec = _codec_from_spec(binding.runtime_spec())
         remote_ref = getattr(svtypes, "RemoteRef", None)
-        while isinstance(codec, (svtypes.Array, svtypes.DynArray, svtypes.AssocArray)):
+        while isinstance(codec, (svtypes.Array, svtypes.DynArray, svtypes.Queue, svtypes.AssocArray)):
             codec = (codec.value_codec if isinstance(codec, svtypes.AssocArray) else
                      svtypes.FieldDescriptor(codec).resolve_path(svtypes.FieldPath().index(0)).codec)
         if remote_ref is None or not isinstance(codec, remote_ref):
@@ -781,7 +781,7 @@ def _handle_binding(value: Any, binding: TypeBinding, where: str) -> HandleBindi
         raise _error(f"{where}.operations", "contains duplicate generated operation names")
     import svtypes
     codec = _codec_from_spec(binding.runtime_spec())
-    collection_binding = binding if isinstance(codec, (svtypes.Array, svtypes.DynArray, svtypes.AssocArray)) else None
+    collection_binding = binding if isinstance(codec, (svtypes.Array, svtypes.DynArray, svtypes.Queue, svtypes.AssocArray)) else None
     return HandleBinding(kind, target_type_name, sv_type, operations, collection_binding)
 
 
@@ -2495,6 +2495,7 @@ def _emit_source_python_artifacts(manifest: Manifest) -> dict[PurePosixPath, str
     return emitted
 
 
+@with_value_types
 def _emit_sv_root_artifacts(manifest: Manifest, *, source_managed_layout: bool = False,
                             include_python_roots: bool = False) -> dict[PurePosixPath, str]:
     """Materialize staged SV-root portions; public emitter integration is separate."""
@@ -3276,8 +3277,22 @@ def _manifest_handle_bindings(manifest: Manifest) -> tuple[HandleBinding, ...]:
     """Return one compatible static endpoint description per RemoteRef target."""
 
     bindings: dict[tuple[str, str], HandleBinding] = {}
+    visited = {}
+
+    def prototype(operation):
+        def reference(handle):
+            return replace(handle, operations=()) if handle is not None and handle.operations else handle
+
+        method = operation.method
+        return replace(operation, method=replace(method,
+            parameters=tuple(replace(parameter, handle=reference(parameter.handle))
+                             for parameter in method.parameters),
+            return_handle=reference(method.return_handle)))
 
     def add(binding: HandleBinding) -> None:
+        if id(binding) in visited:
+            return
+        visited[id(binding)] = binding
         if binding.collection_binding is not None:
             add(replace(binding, collection_binding=None))
             key = (binding.target_type_name, binding.collection_binding.unified_type_name)
@@ -3287,27 +3302,26 @@ def _manifest_handle_bindings(manifest: Manifest) -> tuple[HandleBinding, ...]:
         previous = bindings.get(key)
         if previous is None:
             bindings[key] = binding
-            return
-        if (previous.kind, previous.sv_type) != (binding.kind, binding.sv_type):
+        elif (previous.kind, previous.sv_type) != (binding.kind, binding.sv_type):
             raise SVXInheritanceError(
                 "one foreign handle target must have one static SV type: "
                 f"{binding.target_type_name!r} is declared as both "
                 f"{previous.sv_type!r} and {binding.sv_type!r}"
             )
-        operations = {item.method.canonical_id: item for item in previous.operations}
+        else:
+            operations = {item.method.canonical_id: item for item in previous.operations}
+            for item in binding.operations:
+                existing = operations.setdefault(item.method.canonical_id, item)
+                if existing is not item and existing != item and prototype(existing) != prototype(item):
+                    raise SVXInheritanceError(
+                        "one virtual-interface operation must have one declaration: "
+                        f"{item.method.canonical_id!r}"
+                    )
+            bindings[key] = replace(previous, operations=tuple(operations[key] for key in sorted(operations)))
+
         for item in binding.operations:
-            existing = operations.setdefault(item.method.canonical_id, item)
-            if existing != item:
-                raise SVXInheritanceError(
-                    "one virtual-interface operation must have one declaration: "
-                    f"{item.method.canonical_id!r}"
-                )
-        bindings[key] = HandleBinding(
-            kind=previous.kind,
-            target_type_name=previous.target_type_name,
-            sv_type=previous.sv_type,
-            operations=tuple(operations[key] for key in sorted(operations)),
-        )
+            for dependency in _method_native_handles(item.method):
+                add(dependency)
 
     for cls in _transport_owners(manifest):
         for field in cls.fields:
@@ -3346,6 +3360,47 @@ def _manifest_handle_bindings(manifest: Manifest) -> tuple[HandleBinding, ...]:
     return tuple(bindings[key] for key in sorted(bindings))
 
 
+def _method_native_handles(method: Method):
+    for parameter in method.parameters:
+        if parameter.handle is not None:
+            yield parameter.handle
+    if method.return_handle is not None:
+        yield method.return_handle
+
+
+def _ordered_handle_adapters(bindings):
+    """Keep each typed endpoint after the adapters it invokes."""
+    def key(binding):
+        collection = binding.collection_binding
+        return binding.target_type_name, collection.unified_type_name if collection is not None else None
+
+    known = {key(binding): binding for binding in bindings}
+    active, emitted = set(), set()
+    forward = {}
+
+    def visit(binding):
+        target = key(binding)
+        if target in emitted:
+            return
+        if target in active:
+            forward[target] = binding
+            return
+        active.add(target)
+        if binding.collection_binding is not None and (target[0], None) in known:
+            yield from visit(known[(target[0], None)])
+        for operation in binding.operations:
+            for dependency in _method_native_handles(operation.method):
+                native = known.get(key(dependency))
+                if native is not None:
+                    yield from visit(native)
+        active.remove(target)
+        emitted.add(target)
+        yield binding
+
+    ordered = tuple(item for binding in known.values() for item in visit(binding))
+    return ordered, tuple(forward.values())
+
+
 def _handle_adapter_stem(binding: HandleBinding) -> str:
     def label():
         if binding.kind == 'virtual_interface':
@@ -3369,7 +3424,7 @@ def _handle_adapter_name(binding: HandleBinding) -> str:
     return generic_handle_reference(binding, _handle_adapter_stem(binding))
 
 
-def _sv_handle_value_type(binding: HandleBinding) -> str:
+def _sv_handle_value_type(binding: HandleBinding, *, adapter_package='svx_external_handles_pkg') -> str:
     if binding.collection_binding is None:
         return binding.sv_type
     import svtypes
@@ -3378,7 +3433,7 @@ def _sv_handle_value_type(binding: HandleBinding) -> str:
     if value.sv != svtypes.sv_type_expression(codec):
         return value.sv
     from .native_handles import uses_generic_handle
-    prefix = '' if uses_generic_handle(binding) else 'svx_external_handles_pkg::'
+    prefix = '' if uses_generic_handle(binding) else adapter_package + '::'
     return f"{prefix}{_handle_adapter_name(binding)}::native_type"
 
 
@@ -3424,24 +3479,29 @@ def _sv_native_handle_collection_typedefs(binding: HandleBinding, prefix: str):
     return declarations, f'{prefix}_{root[0]}'
 
 
+def _sv_wire_handle_collection_typedefs(nodes, root, prefix, leaf_type='remote_ref'):
+    lines = []
+    for index, _, dimension, child in nodes:
+        wire = leaf_type if child is None else f'{prefix}_{child[0]}'
+        lines.append(f'typedef {wire} {prefix}_{index}{dimension};')
+    return lines, f'{prefix}_{root[0]}'
+
+
 def _emit_sv_handle_collection_adapter(binding: HandleBinding, name: str, *, native_type_parameter=None,
-                                       native_value_parameters=()) -> list[str]:
+                                       scalar_adapter_parameter=None) -> list[str]:
     """Convert a collection recursively while retaining scalar endpoint identity."""
     scalar = replace(binding, collection_binding=None)
-    adapter = _handle_adapter_name(scalar)
-    if native_type_parameter is not None:
-        adapter += '#(' + ', '.join((native_type_parameter, *native_value_parameters)) + ')'
+    adapter = scalar_adapter_parameter or _handle_adapter_name(scalar)
     nodes, root = _handle_collection_shape(binding)
     native_typedefs, native_root = _sv_native_handle_collection_typedefs(binding, 'native')
-    parameters = (' #(' + ', '.join('type ' + item for item in (native_type_parameter, *native_value_parameters)) + ')'
-                  if native_type_parameter is not None else '')
+    parameters = (f' #(type {native_type_parameter}, type {scalar_adapter_parameter})'
+                  if scalar_adapter_parameter is not None else '')
     lines = [f'  class {name}{parameters};']
     lines.extend('    ' + declaration for _, declaration in native_typedefs)
-    for index, kind, dimension, child in nodes:
-        wire = 'remote_ref' if child is None else f'wire_{child[0]}'
-        lines.append(f'    typedef {wire} wire_{index}{dimension};')
+    wire_typedefs, wire_root = _sv_wire_handle_collection_typedefs(nodes, root, 'wire')
+    lines.extend('    ' + declaration for declaration in wire_typedefs)
     lines.extend([f'    typedef {native_root} native_type;',
-                  f'    typedef wire_{root[0]} wire_type;'])
+                  f'    typedef {wire_root} wire_type;'])
 
     def convert(node, source, target, decode, indent):
         if node is None:
@@ -3494,7 +3554,7 @@ def _emit_sv_external_handle_adapters(manifest: Manifest, *,
                                       bindings: tuple[HandleBinding, ...] | None = None,
                                       adapter_names: Mapping[str, str] | None = None,
                                       native_type_parameter=None, import_call_records=True,
-                                      native_call_records=None) -> list[str]:
+                                      native_call_records=None, vif_bridges=None, native_forwarded_codecs=None) -> list[str]:
     """Emit typed SV endpoints for every external class or VIF RemoteRef."""
 
     bindings = _manifest_handle_bindings(manifest) if bindings is None else bindings
@@ -3508,17 +3568,24 @@ def _emit_sv_external_handle_adapters(manifest: Manifest, *,
         "  import svtypes_pkg::*;",
         *(["  import svx_call_records_pkg::*;"] if native_type_parameter is None and import_call_records else []),
     ]
-    for binding in sorted(bindings, key=lambda item: item.collection_binding is not None):
+    ordered, forward = _ordered_handle_adapters(bindings)
+    lines.extend(f'  typedef class {(adapter_names or {}).get(binding.target_type_name, _handle_adapter_name(binding))};'
+                 for binding in forward)
+    for binding in ordered:
         name = (adapter_names or {}).get(binding.target_type_name, _handle_adapter_name(binding))
         record_scope = (native_call_records or {}).get(binding.target_type_name)
         if binding.collection_binding is not None:
             lines.extend(_emit_sv_handle_collection_adapter(binding, _handle_adapter_name(binding),
                 native_type_parameter=native_type_parameter,
-                native_value_parameters=record_scope['parameters'] if record_scope is not None else ()))
+                scalar_adapter_parameter='SVXElementAdapter' if native_type_parameter is not None else None))
             continue
         type_parameters = ((native_type_parameter,) if native_type_parameter is not None else ())
         if record_scope is not None:
             type_parameters += record_scope['parameters']
+        from .vif_local_values import _handle_key
+        codecs = {_handle_key(handle): f'SVXForwardedCodec_{index}'
+                  for index, handle in enumerate((native_forwarded_codecs or {}).get(binding.target_type_name, ()))}
+        type_parameters += tuple(codecs.values())
         parameters = ' #(' + ', '.join('type ' + item for item in type_parameters) + ')' if type_parameters else ''
         arguments = '#(' + ', '.join(type_parameters) + ')' if type_parameters else ''
         endpoint = name + 'Endpoint' + arguments
@@ -3556,7 +3623,22 @@ def _emit_sv_external_handle_adapters(manifest: Manifest, *,
         if binding.operations:
             emitted_signals = set()
             for operation in binding.operations:
-                if operation.operation in {'signal_read', 'signal_write'}:
+                bridge = (vif_bridges or {}).get(operation.method.canonical_id)
+                if bridge is not None:
+                    from .vif_local_values import forwarded_handles, forwarded_expression
+
+                    kind = operation.method.timing
+                    result = "void " if kind == "function" else ""
+                    extra = ''.join(', ' + (f'{codecs[_handle_key(handle)]}::_svx__instance'
+                                    if _handle_key(handle) in codecs else
+                                    forwarded_expression(handle, _handle_adapter_name(handle)))
+                                    for handle in forwarded_handles(operation.method))
+                    lines.extend([
+                        f"    {kind} {result}{_vif_core_name(operation)}(input chandle request, inout bit ok, output chandle response, inout string error);",
+                        f"      this.value.{bridge[2]}(request, ok, response, error{extra});",
+                        f"    end{kind}",
+                    ])
+                elif operation.operation in {'signal_read', 'signal_write'}:
                     member = operation.sv_member_name
                     if member in emitted_signals:
                         continue
@@ -3603,7 +3685,8 @@ def _emit_sv_external_handle_adapters(manifest: Manifest, *,
                 line
                 for operation in binding.operations
                 if operation.method.timing == "function"
-                for line in _emit_sv_vif_operation_dispatch_case(operation)
+                for line in _emit_sv_vif_operation_dispatch_case(
+                    operation, owner_bridge=operation.method.canonical_id in (vif_bridges or ()))
             ]
             lines.extend(_emit_sv_function_invoker(function_cases))
         lines.extend(
@@ -3743,12 +3826,12 @@ def _validate_call_record_members(value_type: type, expected: tuple[str, ...], o
 
 
 @with_value_types(codegen=True)
-def _manifest_sv_record_types(manifest: Manifest) -> list[type]:
-    return _build_sv_record_types(manifest)
+def _manifest_sv_record_types(manifest: Manifest, *, skip_vif_methods=()) -> list[type]:
+    return _build_sv_record_types(manifest, skip_vif_methods=skip_vif_methods)
 
 
 @measured('Call-record type construction')
-def _build_sv_record_types(manifest: Manifest) -> list[type]:
+def _build_sv_record_types(manifest: Manifest, *, skip_vif_methods=()) -> list[type]:
     """Build records within the caller's installed codegen-name value view."""
     records: list[type] = []
     for cls in _transport_owners(manifest):
@@ -3793,6 +3876,8 @@ def _build_sv_record_types(manifest: Manifest) -> list[type]:
             continue
         for operation in binding.operations:
             method = operation.method
+            if method.canonical_id in skip_vif_methods:
+                continue
             request = tuple(
                 (parameter.name, parameter.type_binding)
                 for parameter in _request_parameters(method)
@@ -3814,7 +3899,7 @@ def _build_sv_record_types(manifest: Manifest) -> list[type]:
     return records
 
 
-def _manifest_sv_collection_typedefs(manifest: Manifest) -> list[str]:
+def _manifest_sv_collection_typedefs(manifest: Manifest, *, skip_vif_methods=()) -> list[str]:
     bindings = []
     methods = []
     for cls in _transport_owners(manifest):
@@ -3824,7 +3909,8 @@ def _manifest_sv_collection_typedefs(manifest: Manifest) -> list[str]:
         methods.extend(cls.methods)
     from .native_handles import uses_bound_call_records
     methods.extend(operation.method for handle in _manifest_handle_bindings(manifest)
-                   if not uses_bound_call_records(handle) for operation in handle.operations)
+                   if not uses_bound_call_records(handle) for operation in handle.operations
+                   if operation.method.canonical_id not in skip_vif_methods)
     for method in methods:
         bindings.extend(parameter.type_binding for parameter in method.parameters if parameter.handle is None)
         if method.return_type is not None and method.return_handle is None:
@@ -4731,10 +4817,10 @@ def _emit_sv_vif_core_operation(operation: VifOperation) -> list[str]:
     return [*lines, '      '+statement, f'    end{kind}']
 
 
-def _emit_sv_vif_operation_dispatch_case(operation: VifOperation) -> list[str]:
+def _emit_sv_vif_operation_dispatch_case(operation: VifOperation, *, owner_bridge=False) -> list[str]:
     """Emit one typed VIF signal or subroutine operation on ``value``."""
 
-    if operation.operation in {"task", "function"}:
+    if owner_bridge or operation.operation in {"task", "function"}:
         # Subroutine argument names are user-controlled and may themselves be
         # called ``value``.  Qualify the endpoint field to avoid shadowing it.
         return _emit_sv_core_dispatch_case(operation.method, 'this.value.', _vif_core_name(operation))
@@ -5882,10 +5968,17 @@ def _emit_sv_ref_prepare_case(method, core_name):
             '        end']
 
 
+def _static_handle_codec_method(handle, name):
+    return f'{_handle_adapter_name(handle)}::{name}'
+
+
 def _emit_sv_core_method(method: Method, receiver: str, core_name: str, *, static: bool = False,
                          ref_actuals: tuple[str, ...] | None = None,
                          request_bytes: bool = False,
-                         receiver_type: str | None = None, slot_accessors=None) -> list[str]:
+                         receiver_type: str | None = None, slot_accessors=None,
+                         handle_codec_method=_static_handle_codec_method,
+                         native_handle_type=_sv_handle_value_type,
+                         extra_parameters=()) -> list[str]:
     if method.pure_virtual:
         return []
     kind = 'task' if method.timing == 'task' else 'function'
@@ -5963,11 +6056,11 @@ def _emit_sv_core_method(method: Method, receiver: str, core_name: str, *, stati
                 arguments[parameter.name] = f'_svx__argument_{index}.value'
         elif parameter.handle is not None:
             arguments[parameter.name] = f'_svx__value_{parameter.name}'
-            body.append(f'      {_sv_handle_value_type(parameter.handle)} {arguments[parameter.name]};')
+            body.append(f'      {native_handle_type(parameter.handle)} {arguments[parameter.name]};')
         else:
             arguments[parameter.name] = ('req.' if parameter.direction == 'input' else 'rsp.') + parameter.name
     if method.return_handle is not None:
-        body.append(f'      {_sv_return_type(method)} _svx__result;')
+        body.append(f'      {native_handle_type(method.return_handle)} _svx__result;')
     request_value = 'request'
     if refs and not retained_refs:
         request_value = '_svx__ref_values'
@@ -6001,7 +6094,7 @@ def _emit_sv_core_method(method: Method, receiver: str, core_name: str, *, stati
     for parameter in inputs:
         target = arguments[parameter.name]
         if parameter.handle is not None:
-            body.extend([f'      if (!{_handle_adapter_name(parameter.handle)}::decode(req.{parameter.name}, {target}, error)) begin',
+            body.extend([f"      if (!{handle_codec_method(parameter.handle, 'decode')}(req.{parameter.name}, {target}, error)) begin",
                          '        ok = 0; return;', '      end'])
     call = f'{receiver}{method.name}(' + ', '.join(arguments[p.name] for p in method.parameters) + ')'
     result = '_svx__result' if method.return_handle else f'rsp.{_method_return_slot(method)}'
@@ -6009,17 +6102,17 @@ def _emit_sv_core_method(method: Method, receiver: str, core_name: str, *, stati
                  f'      {result} = {call};' if method.return_type is not None else f'      {call};', ''])
     for parameter in outputs:
         if parameter.handle is not None:
-            body.append(f'      rsp.{parameter.name} = {_handle_adapter_name(parameter.handle)}::encode({arguments[parameter.name]});')
+            body.append(f"      rsp.{parameter.name} = {handle_codec_method(parameter.handle, 'encode')}({arguments[parameter.name]});")
         if parameter.dpi_output_buffer:
             body.extend([f'      if ($size(rsp.{parameter.name}) != $size(req.{parameter.name})) begin',
                          '        ok = 0;', f'        error = "DPI output buffer {method.canonical_id}.{parameter.name} changed capacity";',
                          '        return;', '      end'])
     if method.return_handle is not None:
-        body.append(f'      rsp.{_method_return_slot(method)} = {_handle_adapter_name(method.return_handle)}::encode(_svx__result);')
+        body.append(f"      rsp.{_method_return_slot(method)} = {handle_codec_method(method.return_handle, 'encode')}(_svx__result);")
     body.extend([f'      response = rsp.{encode}();' if has_response else
                  '      response = svx_payload_from_byte_queue(empty_bytes, "svx-inheritance", "", "application/x-svx-inheritance");',
                  ])
-    declarations = []
+    declarations = list(extra_parameters)
     for index, (parameter, name) in enumerate(zip(refs, ref_actuals or ())):
         if (method.ref_receiver_id is not None and parameter.direction == 'const ref'
                 and parameter.handle is not None and parameter.handle.kind == 'virtual_interface'
@@ -7045,6 +7138,7 @@ def _emit_sv_static_gateway(
     inherit_source: bool = True,
     automatic_instance: bool = True,
     register_startup=None,
+    native_handle_type=_sv_handle_value_type,
 ) -> list[str]:
     """Emit a class-owned static dispatch gateway without allocating ``source``.
 
@@ -7080,7 +7174,8 @@ def _emit_sv_static_gateway(
         requested = f'_svx__core_{source.generated_name}_{method.name}'
         core_name = _sv_core_unique_name(occupied, requested)
         core_names[method.canonical_id] = core_name
-        lines.extend(_emit_sv_core_method(method, f'{source_type}::', core_name, static=True))
+        lines.extend(_emit_sv_core_method(method, f'{source_type}::', core_name, static=True,
+                                          native_handle_type=native_handle_type))
         lines.extend(_emit_sv_ref_receiver(method, f'{source_type}::', static=True))
     lines.extend([
         "    static task _svx__sv_invoke_static(string method_id, input chandle request, output bit ok, output chandle response, output string error);",
@@ -7476,11 +7571,13 @@ def _sv_startup_collector(registrations, package):
 @with_sv_names
 @with_value_types(codegen=True)
 @measured('SV generation')
-def emit_sv_mirrors(manifest: Manifest, *, startup_registrations=None) -> str:
+def emit_sv_mirrors(manifest: Manifest, *, startup_registrations=None, vif_bridges=None) -> str:
     """Emit target-scoped SV AMirror and Proxy projection helpers."""
 
     if any(cls.source_scope is not None for cls in _all_manifest_classes(manifest)):
         raise SVXInheritanceError('owner-local class bridges must be emitted in their original owner; use source integration')
+    if not vif_bridges and any(value.interface_owner for value in manifest.value_types):
+        raise SVXInheritanceError('interface-local value operations require source integration; use --integrated')
     _require_executable_projection_plans(manifest)
     projected = _projected_class_ids(manifest)
     packages: dict[str, list[ForeignClass]] = {}
@@ -7492,8 +7589,10 @@ def emit_sv_mirrors(manifest: Manifest, *, startup_registrations=None) -> str:
             ).append(cls)
 
     lines = _generated_sv_header(manifest)
-    record_types = _build_sv_record_types(manifest)
-    collection_typedefs = _manifest_sv_collection_typedefs(manifest)
+    from .native_handles import scoped_vif_record_ids
+    local_record_ids = set(vif_bridges or ()) | scoped_vif_record_ids()
+    record_types = _build_sv_record_types(manifest, skip_vif_methods=local_record_ids)
+    collection_typedefs = _manifest_sv_collection_typedefs(manifest, skip_vif_methods=local_record_ids)
     from .ref_roots import emit_receiver_interfaces
     receiver_interfaces = emit_receiver_interfaces(manifest)
     has_call_package = bool(record_types or collection_typedefs or
@@ -7521,7 +7620,7 @@ def emit_sv_mirrors(manifest: Manifest, *, startup_registrations=None) -> str:
             }
         )
         imported_packages = sorted(set(imported_packages) | {value.symbol.split('::')[0] for value in manifest.value_types
-                                                           if value.source_scope is None})
+                                                           if value.source_scope is None and not value.interface_owner})
         lines.extend(
             [
                 "",
@@ -7533,7 +7632,7 @@ def emit_sv_mirrors(manifest: Manifest, *, startup_registrations=None) -> str:
             ]
         )
         for value in manifest.value_types:
-            if value.source_scope is not None:
+            if value.source_scope is not None or value.interface_owner:
                 continue
             data = value.as_dict()
             if data['schema']['type_name'] != value.module + '.' + value.qualname:
@@ -7558,7 +7657,7 @@ def emit_sv_mirrors(manifest: Manifest, *, startup_registrations=None) -> str:
     external_handle_bindings = tuple(binding for binding in _manifest_handle_bindings(manifest)
                                      if not uses_generic_handle(binding))
     lines.extend(_emit_sv_external_handle_adapters(manifest, bindings=external_handle_bindings,
-                                                  import_call_records=has_call_package))
+                                                  import_call_records=has_call_package, vif_bridges=vif_bridges))
     lines.extend(emit_sv_package_callables(manifest, has_records=has_call_package,
                                           has_handles=bool(external_handle_bindings),
                                           startup_registrations=startup_registrations))
@@ -7772,10 +7871,10 @@ def _export_startup_source(registrations, metadata):
         'endpackage : svx_exports_pkg', ''])
 
 
-def emit_sv_export_bridge(manifest: Manifest, *, metadata=None) -> str:
+def emit_sv_export_bridge(manifest: Manifest, *, metadata=None, vif_bridges=None) -> str:
     """Make direct-export registration explicit across separately analyzed units."""
     registrations = []
-    bridge = emit_sv_mirrors(manifest, startup_registrations=registrations)
+    bridge = emit_sv_mirrors(manifest, startup_registrations=registrations, vif_bridges=vif_bridges)
     with phase('SV export startup assembly'):
         return bridge + _export_startup_source(registrations, metadata)
 
@@ -9411,7 +9510,11 @@ def _record_value(schema: Any, fields: tuple[tuple[str, dict[str, Any]], ...], v
 
 
 def _record_field(value: Any, name: str) -> Any:
+    import svtypes
+
     member = getattr(value, name)
+    if isinstance(member, (svtypes.SvStruct, svtypes.Array, svtypes.DynArray, svtypes.Queue, svtypes.AssocArray)):
+        return svtypes.read_value(member)
     try:
         return member.value
     except AttributeError:

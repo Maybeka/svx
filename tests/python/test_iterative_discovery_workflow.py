@@ -270,18 +270,19 @@ def test_stdlib_filter_does_not_exclude_installed_user_packages(tmp_path, monkey
     assert not _is_framework_source(tmp_path / 'colorsys.py')
 
 
-def test_framework_filter_keeps_component_boundaries_and_current_symlink_roots(tmp_path, monkeypatch):
+@pytest.mark.parametrize('package_name', ['pyslang', 'nanobind_backend'])
+def test_framework_filter_keeps_component_boundaries_and_current_symlink_roots(tmp_path, monkeypatch, package_name):
     from types import ModuleType
     import svx.cli
 
-    package = ModuleType('pyslang')
+    package = ModuleType(package_name)
     first, second = tmp_path / 'framework', tmp_path / 'replacement'
     first.mkdir()
     second.mkdir()
     alias = tmp_path / 'framework-link'
     alias.symlink_to(first, target_is_directory=True)
     package.__path__ = [str(alias)]
-    monkeypatch.setitem(sys.modules, 'pyslang', package)
+    monkeypatch.setitem(sys.modules, package_name, package)
     monkeypatch.setattr(svx.cli, '_STDLIB_SOURCE_ROOTS', ())
     def reject_parent_construction(*args):
         raise AssertionError('recursive pathlib containment')
